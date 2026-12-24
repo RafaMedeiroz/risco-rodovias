@@ -1,16 +1,20 @@
 """Etapas de treino e pontuação: ligam as tabelas gold ao modelo.
 
-``run_training`` treina um modelo por alvo, compara cada um com os baselines
-                 e grava modelos e relatório.
-``run_scoring``  pontua o mês seguinte ao fim dos dados, que é a previsão.
+``run_training`` treina um modelo por alvo, compara cada um com os baselines,
+                 com um modelo linear e com as ablações, e grava modelos e
+                 relatório.
+``run_tuning``   busca de hiperparâmetros, fora do pipeline do dia a dia.
+``run_scoring``  pontua o mês seguinte ao fim dos dados, que é a previsão, e
+                 a arquiva para a conferência prospectiva.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import lightgbm as lgb
 import numpy as np
@@ -18,19 +22,29 @@ import pandas as pd
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
-from risco_rodovias import gold, model
+from risco_rodovias import gold, model, prospective
 from risco_rodovias.config import Settings
-from risco_rodovias.spark import read_table, write_table
+from risco_rodovias.spark import one_row, read_table, write_table
 
 EVAL_SPLITS = ("valid", "test", "holdout")
 _LABEL_COLUMNS = ("y", "y_severe", "weight", "date", "sample_bucket")
+# O modelo linear treina com todos os positivos e um quinto dos negativos do
+# treino: é o bastante para uma regressão logística e cabe na memória em
+# precisão dupla.
+_LINEAR_NEGATIVE_FRACTION = 0.2
+# A busca de hiperparâmetros compara configurações entre si, não precisa do
+# número exato: metade dos negativos do treino e um quinto dos da validação
+# dão a mesma ordem em um terço do tempo.
+_SEARCH_NEGATIVE_FRACTIONS = {"train": 0.5, "valid": 0.2}
 
 
 def models_dir(settings: Settings) -> Path:
     return settings.data_root / "models"
 
 
-def load_split(spark: SparkSession, settings: Settings, split: str) -> pd.DataFrame:
+def load_split(spark: SparkSession | None, settings: Settings, split: str) -> pd.DataFrame:
+    if spark is None:
+        raise ValueError("load_split precisa de uma sessão Spark.")
     cells = read_table(spark, settings, "gold", "cells").where(F.col("split") == split)
     # float de 32 bits já no Spark: a tabela chega ao pandas com metade do tamanho.
     features = [
@@ -50,24 +64,53 @@ Predictions = dict[str, np.ndarray]
 
 
 def _predict_splits(
-    data: dict[str, pd.DataFrame], predict: Callable[[pd.DataFrame], np.ndarray]
+    data: Mapping[str, pd.DataFrame], predict: Callable[[pd.DataFrame], np.ndarray]
 ) -> Predictions:
     return {split: predict(data[split]) for split in EVAL_SPLITS}
 
 
+def segment_keys(df: pd.DataFrame) -> np.ndarray:
+    """Um inteiro por trecho: é o agrupamento do bootstrap."""
+    uf = pd.Categorical(df["uf"]).codes.astype(np.int64)
+    br = df["br"].to_numpy(dtype=np.int64)
+    km = df["km_segment"].to_numpy(dtype=np.int64)
+    return (uf * 1000 + br) * 10_000 + km
+
+
+def thin_negatives(df: pd.DataFrame, fraction: float) -> pd.DataFrame:
+    """Todos os positivos e uma fração dos negativos, com o peso corrigido.
+
+    Os negativos mantidos são os de hash mais baixo, então a amostra menor é um
+    subconjunto exato da maior e o resultado não depende de sorteio.
+    """
+    negative_weight = float(df.loc[df["y"] == 0, "weight"].iloc[0])
+    buckets = round(gold.SAMPLE_BUCKETS / negative_weight)
+    keep = max(1, round(buckets * fraction))
+    sample = df[(df["y"] == 1) | (df["sample_bucket"] < keep)].copy()
+    sample.loc[sample["y"] == 0, "weight"] = negative_weight * buckets / keep
+    return sample
+
+
+def linear_sample(train: pd.DataFrame) -> pd.DataFrame:
+    """Amostra do modelo linear: todos os positivos e um quinto dos negativos do treino."""
+    return thin_negatives(train, _LINEAR_NEGATIVE_FRACTION)
+
+
 def _train_target(
-    data: dict[str, pd.DataFrame],
+    data: Mapping[str, pd.DataFrame],
     target: model.Target,
-    rates: dict[str, float],
-    references: dict[str, Predictions],
-    ablate_time: bool,
-) -> tuple[dict, lgb.Booster, Predictions]:
+    rates: Mapping[str, float],
+    references: Mapping[str, Predictions],
+    ablations: Mapping[str, Sequence[str]],
+    linear: bool,
+    n_boot: int,
+) -> tuple[dict, lgb.Booster, model.Calibrator, Predictions]:
     """Treina e avalia um alvo.
 
-    Devolve a seção dele no relatório, o modelo e as previsões do modelo, que
-    servem de referência para o alvo seguinte.
+    Devolve a seção dele no relatório, o modelo, o recalibrador e as previsões
+    recalibradas, que servem de referência para o alvo seguinte.
     """
-    train, valid = data["train"], data["valid"]
+    train, valid, test = data["train"], data["valid"], data["test"]
 
     def metrics_for(predictions: Predictions) -> dict[str, dict[str, float]]:
         return {
@@ -79,46 +122,67 @@ def _train_target(
             for split in EVAL_SPLITS
         }
 
-    results: dict[str, dict] = {}
+    predictions: dict[str, Predictions] = {}
     tuned = [b.tuned(valid, target.label) for b in model.baselines(target, rates)]
     for baseline in tuned:
-        results[baseline.name] = metrics_for(_predict_splits(data, baseline.predict))
-    for name, predictions in references.items():
-        results[name] = metrics_for(predictions)
+        predictions[baseline.name] = _predict_splits(data, baseline.predict)
+    predictions.update(references)
 
     best_iteration: dict[str, int] = {}
-    if ablate_time:
-        # Mesmo algoritmo, sem saber *quando*: separa o que o modelo ganha por
-        # conhecer melhor o trecho do que ganha por conhecer o horário e o
-        # calendário.
-        static = model.fit(train, valid, model.STATIC_FEATURES, target.label)
-        results["modelo_sem_tempo"] = metrics_for(
-            _predict_splits(data, lambda df: model.predict(static, df))
+    if linear:
+        # As mesmas features, sem árvore: quanto do resultado é o algoritmo.
+        pipeline = model.fit_linear(linear_sample(train), gold.FEATURES, target.label)
+        predictions["modelo_linear"] = _predict_splits(
+            data, lambda df: model.predict_linear(pipeline, df)
         )
-        best_iteration["modelo_sem_tempo"] = static.best_iteration
+    for name, features in ablations.items():
+        # Mesmo algoritmo, sem um grupo de features: separa o que o modelo
+        # ganha por saber *quando* do que ganha por olhar os km vizinhos.
+        ablated = model.fit(train, valid, features, target.label)
+        predictions[name] = {s: model.predict(ablated, data[s]) for s in EVAL_SPLITS}
+        best_iteration[name] = ablated.best_iteration
 
     booster = model.fit(train, valid, gold.FEATURES, target.label)
-    predictions = _predict_splits(data, lambda df: model.predict(booster, df))
-    results["modelo"] = metrics_for(predictions)
+    raw = _predict_splits(data, lambda df: model.predict(booster, df))
     best_iteration["modelo"] = booster.best_iteration
-
-    test = data["test"]
-    calibration = model.calibration_table(
-        test[target.label].to_numpy(), predictions["test"], test["weight"].to_numpy()
+    # O recalibrador é ajustado no ano de validação, que as árvores não viram,
+    # e aplicado aos anos seguintes. Não muda a ordem das células.
+    calibrator = model.Calibrator.fit(
+        valid[target.label].to_numpy(), raw["valid"], valid["weight"].to_numpy()
     )
+    predictions["modelo_sem_recalibrar"] = raw
+    predictions["modelo"] = {split: calibrator(p) for split, p in raw.items()}
+
+    y, w = test[target.label].to_numpy(), test["weight"].to_numpy()
     section = {
         "description": f"{target.description} na célula (trecho, data, janela de 6h)",
         "train_base_rate": rates[target.label],
         "baseline_pseudo_counts": {b.name: b.pseudo for b in tuned},
+        "baseline_at_grid_edge": {
+            b.name: b.pseudo in (model.PSEUDO_GRID[0], model.PSEUDO_GRID[-1]) for b in tuned
+        },
         "best_iteration": best_iteration,
-        "metrics": results,
+        "calibrator": calibrator.to_dict(),
+        "metrics": {name: metrics_for(p) for name, p in predictions.items()},
         "feature_importance": model.feature_importance(booster),
-        "calibration_test": calibration.to_dict(orient="records"),
+        "calibration_test": model.calibration_table(y, predictions["modelo"]["test"], w).to_dict(
+            orient="records"
+        ),
+        "calibration_test_raw": model.calibration_table(y, raw["test"], w).to_dict(
+            orient="records"
+        ),
     }
-    return section, booster, predictions
+    if n_boot:
+        # Intervalos de 95% no ano de teste e, para cada alternativa, o
+        # intervalo da diferença para o modelo (alternativa - modelo).
+        compared = {k: p["test"] for k, p in predictions.items() if k != "modelo_sem_recalibrar"}
+        section["intervals_test"] = model.bootstrap_intervals(
+            y, w, segment_keys(test), compared, reference="modelo", n_boot=n_boot
+        )
+    return section, booster, calibrator, predictions["modelo"]
 
 
-def scoring_sample(data: dict[str, pd.DataFrame]) -> pd.DataFrame:
+def scoring_sample(data: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     """Dados do modelo final: todos os anos, na taxa de amostragem do treino.
 
     Os períodos de avaliação guardam 5 vezes mais células sem acidente que o
@@ -138,7 +202,15 @@ def scoring_sample(data: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def run_training(spark: SparkSession, settings: Settings) -> dict:
+def run_training(
+    spark: SparkSession | None, settings: Settings, diagnostics: bool = True, n_boot: int = 200
+) -> dict:
+    """Treina, avalia e grava os dois modelos.
+
+    ``diagnostics=False`` pula o que só serve para entender o modelo (ablações,
+    modelo linear e intervalos de confiança) e treina em menos da metade do
+    tempo. Os modelos gravados são os mesmos.
+    """
     data = {split: load_split(spark, settings, split) for split in ("train", *EVAL_SPLITS)}
     train = data["train"]
     rates = {
@@ -146,7 +218,7 @@ def run_training(spark: SparkSession, settings: Settings) -> dict:
         for target in model.TARGETS
     }
 
-    report = {
+    report: dict[str, Any] = {
         "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "splits": {
             split: {
@@ -159,11 +231,29 @@ def run_training(spark: SparkSession, settings: Settings) -> dict:
             for split, df in data.items()
         },
         "params": model.LGBM_PARAMS,
+        "features": list(gold.FEATURES),
+        "categorical_features": list(gold.CATEGORICAL_FEATURES),
+        "feature_groups": {
+            "tempo": list(model.TIME_FEATURES),
+            "vizinhos": list(model.NEIGHBOUR_FEATURES),
+        },
+        "bootstrap": {
+            "replicates": n_boot if diagnostics else 0,
+            "cluster": "trecho",
+            "level": 0.95,
+        },
         "targets": {},
     }
+    boot = n_boot if diagnostics else 0
 
-    victims, victims_booster, victims_predictions = _train_target(
-        data, model.VICTIMS, rates, references={}, ablate_time=True
+    victims, victims_booster, _, victims_predictions = _train_target(
+        data,
+        model.VICTIMS,
+        rates,
+        references={},
+        ablations=model.ABLATIONS if diagnostics else {},
+        linear=diagnostics,
+        n_boot=boot,
     )
     # O modelo de acidente com vítima, convertido pela fração média de acidentes
     # que são graves, é a referência mais dura para o segundo alvo: mostra se
@@ -171,12 +261,14 @@ def run_training(spark: SparkSession, settings: Settings) -> dict:
     # quando há mais acidentes.
     severe_share = rates[model.SEVERE.label] / rates[model.VICTIMS.label]
     rescaled = {split: p * severe_share for split, p in victims_predictions.items()}
-    severe, severe_booster, _ = _train_target(
+    severe, severe_booster, _, _ = _train_target(
         data,
         model.SEVERE,
         rates,
         references={"modelo_vitima_reescalado": rescaled},
-        ablate_time=False,
+        ablations={},
+        linear=diagnostics,
+        n_boot=boot,
     )
     report["targets"] = {model.VICTIMS.name: victims, model.SEVERE.name: severe}
     evaluated = {model.VICTIMS: victims_booster, model.SEVERE: severe_booster}
@@ -184,7 +276,10 @@ def run_training(spark: SparkSession, settings: Settings) -> dict:
     # As métricas acima são dos modelos que nunca viram 2024 em diante. Os
     # modelos que vão pontuar o futuro são outros: mesmo algoritmo e mesmo
     # número de árvores, treinados com todos os anos, para não desperdiçar os
-    # mais recentes. Por construção eles não têm avaliação própria.
+    # mais recentes. Por construção eles não têm avaliação própria; quem os
+    # avalia é a conferência prospectiva. O recalibrador é o do modelo de
+    # avaliação: a forma do erro (superestimar as células de menor risco) vem
+    # do algoritmo e se repete, mas o nível pode diferir.
     everything = scoring_sample(data)
     out = models_dir(settings)
     out.mkdir(parents=True, exist_ok=True)
@@ -201,6 +296,39 @@ def run_training(spark: SparkSession, settings: Settings) -> dict:
         final.save_model(str(out / f"{target.model_stem}.txt"))
     (out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), "utf-8")
     return report
+
+
+def run_tuning(
+    spark: SparkSession | None, settings: Settings, trials: int = 8, seed: int = 42
+) -> dict:
+    """Busca aleatória de hiperparâmetros, julgada no ano de validação.
+
+    Não faz parte do ``risco run``: a configuração escolhida fica escrita em
+    ``model.LGBM_PARAMS``, versionada, e o pipeline continua determinístico. O
+    resultado da busca vai para ``<data>/models/tuning.json``.
+    """
+    train = thin_negatives(
+        load_split(spark, settings, "train"), _SEARCH_NEGATIVE_FRACTIONS["train"]
+    )
+    valid = thin_negatives(
+        load_split(spark, settings, "valid"), _SEARCH_NEGATIVE_FRACTIONS["valid"]
+    )
+    candidates = model.sample_candidates(trials, seed)
+    result: dict[str, Any] = {
+        "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "criterion": "log loss na validação",
+        "negative_fractions": _SEARCH_NEGATIVE_FRACTIONS,
+        "rows": {"train": int(len(train)), "valid": int(len(valid))},
+        "space": {name: list(values) for name, values in model.SEARCH_SPACE.items()},
+        "current": candidates[0],
+        "targets": {},
+    }
+    for target in model.TARGETS:
+        result["targets"][target.name] = model.search(train, valid, target.label, candidates)
+    out = models_dir(settings)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "tuning.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), "utf-8")
+    return result
 
 
 def log_to_mlflow(report: dict, settings: Settings) -> str:
@@ -235,9 +363,25 @@ def log_to_mlflow(report: dict, settings: Settings) -> str:
     out = models_dir(settings)
     with mlflow.start_run() as run:
         mlflow.log_params(report["params"])
+        # A lista de features é o que mais muda entre rodadas e o que mais
+        # explica diferença de resultado: vai como parâmetro (para comparar na
+        # tela) e como arquivo (para ler inteira).
+        features = report.get("features", list(gold.FEATURES))
+        mlflow.log_param("n_features", len(features))
+        mlflow.log_param("features", ",".join(features))
+        mlflow.log_dict(
+            {
+                "features": features,
+                "categorical_features": report.get("categorical_features", []),
+                "feature_groups": report.get("feature_groups", {}),
+            },
+            "features.json",
+        )
         for target in model.TARGETS:
             section = report["targets"][target.name]
             mlflow.log_param(f"{target.name}.best_iteration", section["best_iteration"]["modelo"])
+            knots = len(section.get("calibrator", {}).get("predicted", []))
+            mlflow.log_param(f"{target.name}.calibrator.knots", knots)
             for name, by_split in section["metrics"].items():
                 for split, values in by_split.items():
                     mlflow.log_metrics(
@@ -249,24 +393,39 @@ def log_to_mlflow(report: dict, settings: Settings) -> str:
         return run.info.run_id
 
 
-def run_scoring(spark: SparkSession, settings: Settings) -> dt.date:
-    """Pontua todas as células do mês de previsão e grava ``gold.risk_scores``."""
+def load_scoring_models(
+    settings: Settings,
+) -> tuple[dict[str, lgb.Booster], dict[str, model.Calibrator], str]:
+    """Modelos finais, recalibradores e a versão (a data do treino que os gerou)."""
+    out = models_dir(settings)
+    report = json.loads((out / "report.json").read_text("utf-8"))
     boosters = {
-        target.score_col: lgb.Booster(
-            model_file=str(models_dir(settings) / f"{target.model_stem}.txt")
-        )
+        target.score_col: lgb.Booster(model_file=str(out / f"{target.model_stem}.txt"))
         for target in model.TARGETS
     }
+    calibrators = {
+        target.score_col: model.Calibrator.from_dict(report["targets"][target.name]["calibrator"])
+        for target in model.TARGETS
+        if "calibrator" in report["targets"][target.name]
+    }
+    return boosters, calibrators, report["generated_at"]
+
+
+def run_scoring(spark: SparkSession, settings: Settings) -> dt.date:
+    """Pontua todas as células do mês de previsão.
+
+    Grava ``gold.risk_scores`` (a previsão vigente, que o mapa lê) e a arquiva
+    em ``gold.forecasts``, para ser conferida quando o mês chegar.
+    """
+    boosters, calibrators, version = load_scoring_models(settings)
     features = read_table(spark, settings, "gold", "segment_month_features")
-    segments = read_table(spark, settings, "gold", "segments")
+    accidents = read_table(spark, settings, "silver", "accidents")
 
-    ref_month = features.agg(F.max("ref_month")).first()[0]
-    calendar = gold.build_calendar(spark, ref_month, _last_day(ref_month))
-    grid = gold.build_scoring_grid(features, segments, calendar, ref_month)
-    write_table(model.score(grid, boosters), settings, "gold", "risk_scores")
+    ref_month = one_row(features.agg(F.max("ref_month")))[0]
+    data_through = one_row(accidents.agg(F.max("occurred_date")))[0]
+    calendar = gold.build_calendar(spark, ref_month, prospective.last_day(ref_month))
+    grid = gold.build_scoring_grid(features, calendar, ref_month)
+    write_table(model.score(grid, boosters, calibrators), settings, "gold", "risk_scores")
+    scores = read_table(spark, settings, "gold", "risk_scores")
+    prospective.archive_forecast(scores, settings, ref_month, version, data_through)
     return ref_month
-
-
-def _last_day(month_start: dt.date) -> dt.date:
-    next_month = (month_start.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
-    return next_month - dt.timedelta(days=1)
