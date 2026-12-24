@@ -62,7 +62,9 @@ def test_linear_sample_keeps_every_positive_and_reweights_the_negatives(splits):
     sample = training.linear_sample(train)
 
     assert sample["y"].sum() == train["y"].sum()
-    assert (sample.loc[sample["y"] == 0, "sample_bucket"] < 2).all()
+    # O treino de mentira guarda 50 dos 1000 baldes de hash; um quinto deles são 10.
+    assert (sample.loc[sample["y"] == 0, "sample_bucket"] < 10).all()
+    assert set(sample.loc[sample["y"] == 0, "weight"]) == {100.0}
     assert sample["weight"].sum() == pytest.approx(train["weight"].sum(), rel=0.15)
     assert set(train.loc[train["y"] == 0, "weight"]) == {20.0}  # o original não muda
 

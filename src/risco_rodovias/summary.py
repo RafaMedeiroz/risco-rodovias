@@ -155,6 +155,7 @@ def plot_calibration(report: dict[str, Any], target: str, path: Path) -> None:
     ax.yaxis.grid(True, color=_GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     ax.set_xticks(range(1, 11))
+    ax.yaxis.set_major_formatter(lambda value, _: _num(value, 1))
     ax.set_xlabel("Décimo de risco previsto (1 = células de menor risco)", color=_MUTED, fontsize=9)
     ax.set_ylabel("Previsto ÷ observado", color=_MUTED, fontsize=9)
     ax.legend(frameon=False, fontsize=9, labelcolor=_INK, loc="upper right")
