@@ -3,223 +3,681 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Risco de acidentes nas rodovias federais</title>
+<title>Corredores de risco nas rodovias federais</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
   :root {
-    --surface: #ffffff; --ink: #1a1a1a; --ink-2: #5c5c5c; --rule: #e3e3e3;
+    --surface: #ffffff; --ink: #1a1a1a; --ink-2: #5c5c5c; --rule: #e3e3e3; --wash: #f5f5f4;
     --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; font-family: var(--font); color: var(--ink); background: var(--surface); }
   body { display: grid; grid-template-rows: auto 1fr; }
-  header { padding: 14px 20px 12px; border-bottom: 1px solid var(--rule); }
+  header { padding: 12px 20px 10px; border-bottom: 1px solid var(--rule); }
   h1 { font-size: 18px; margin: 0 0 2px; font-weight: 650; }
-  .sub { font-size: 13px; color: var(--ink-2); margin: 0 0 10px; max-width: 90ch; }
-  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; }
+  .sub { font-size: 13px; color: var(--ink-2); margin: 0 0 10px; max-width: 120ch; line-height: 1.4; }
+  .sub b { color: var(--ink); font-weight: 600; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 13px; }
   fieldset { border: 0; padding: 0; margin: 0; display: flex; gap: 4px; align-items: center; }
   legend { float: left; margin-right: 8px; color: var(--ink-2); padding: 0; }
   .seg { display: inline-flex; border: 1px solid #c9c9c9; border-radius: 6px; overflow: hidden; }
   .seg label { cursor: pointer; }
   .seg input { position: absolute; opacity: 0; pointer-events: none; }
-  .seg span { display: block; padding: 5px 10px; border-right: 1px solid #c9c9c9; }
+  .seg span { display: block; padding: 5px 10px; border-right: 1px solid #c9c9c9; white-space: nowrap; }
   .seg label:last-child span { border-right: 0; }
   .seg input:checked + span { background: #1a1a1a; color: #fff; }
+  .seg input:disabled + span { color: #b5b5b5; cursor: not-allowed; }
   .seg input:focus-visible + span { outline: 2px solid #257de0; outline-offset: -2px; }
-  main { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
+  select, button { font: inherit; color: inherit; }
+  select { padding: 4px 6px; border: 1px solid #c9c9c9; border-radius: 6px; background: #fff; max-width: 100%; }
+  button.link { border: 0; background: none; padding: 0; color: #1b64be; cursor: pointer; text-decoration: underline; }
+  main { display: grid; grid-template-columns: 1fr 460px; min-height: 0; }
   #map { min-height: 0; }
-  aside { border-left: 1px solid var(--rule); overflow: auto; padding: 14px 16px; font-size: 13px; }
+  aside { border-left: 1px solid var(--rule); overflow: auto; padding: 14px 16px 24px; font-size: 13px; }
   h2 { font-size: 13px; margin: 0 0 8px; font-weight: 650; }
-  .legend { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; margin-bottom: 8px; }
-  .dot { border-radius: 50%; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); justify-self: center; }
-  .note { color: var(--ink-2); margin: 0 0 16px; line-height: 1.45; }
+  h3 { font-size: 16px; margin: 6px 0 2px; font-weight: 650; }
+  .legend { display: grid; grid-template-columns: 44px 1fr; gap: 5px 10px; align-items: center; margin-bottom: 8px; }
+  .legend svg { display: block; }
+  .note { color: var(--ink-2); margin: 0 0 14px; line-height: 1.45; }
+  .note b { color: var(--ink); font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 0 0 8px; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 5px 6px 5px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
   th { color: var(--ink-2); font-weight: 500; }
-  td.num, th.num { text-align: right; padding-right: 0; padding-left: 10px; white-space: nowrap; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover { background: #f4f4f4; }
-  .tip { font: 13px/1.4 var(--font); color: var(--ink); }
+  td.num, th.num { text-align: right; padding-right: 10px; padding-left: 4px; white-space: nowrap; }
+  td.num:last-child, th.num:last-child { padding-right: 0; }
+  #rank tbody tr { cursor: pointer; }
+  #rank tbody tr:hover, #rank tbody tr:focus-visible { background: var(--wash); outline: none; }
+  .small { color: var(--ink-2); font-size: 12px; }
+  .bar { display: block; height: 4px; border-radius: 0 2px 2px 0; margin-top: 3px; }
+  .lede { margin: 8px 0 12px; line-height: 1.45; }
+  .lede b { font-weight: 650; }
+  .chart { position: relative; margin: 4px 0 2px; }
+  .chart svg { display: block; width: 100%; cursor: crosshair; }
+  .readout { min-height: 34px; color: var(--ink-2); line-height: 1.35; margin: 0 0 12px; }
+  .readout b { color: var(--ink); font-weight: 650; }
+  .matrix { width: auto; margin: 0 0 6px; }
+  .matrix th, .matrix td { border: 0; padding: 0; }
+  .matrix th { font-size: 12px; padding: 0 8px 3px 0; text-align: left; }
+  .matrix thead th { text-align: center; padding-right: 2px; }
+  .matrix td { width: 62px; height: 24px; text-align: center; font-size: 12px; border: 1px solid var(--surface); border-radius: 3px; vertical-align: middle; }
+  .matrices { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  .tip { font: 13px/1.4 var(--font); color: var(--ink); max-width: 280px; }
   .tip b { font-weight: 650; }
   .tip .muted { color: var(--ink-2); }
-  .tip-risk { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule); }
-  @media (max-width: 820px) { main { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } aside { border-left: 0; border-top: 1px solid var(--rule); } }
+  .tip .rule { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule); }
+  .km-marker { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid #1a1a1a; box-shadow: 0 0 0 2px #fff; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: 55vh auto; } aside { border-left: 0; border-top: 1px solid var(--rule); } }
 </style>
 </head>
 <body>
 <header>
-  <h1>Risco de <span id="target"></span> nas rodovias federais · <span id="month"></span></h1>
-  <p class="sub">Cada ponto é 1 km de rodovia. A cor mostra quantas vezes o risco previsto para o trecho, no tipo de dia e horário escolhidos, supera o risco médio de todos os trechos e horários do mês.</p>
+  <h1>Corredores de risco nas rodovias federais · <span id="title-period"></span></h1>
+  <p class="sub">Cada linha é uma rodovia federal dentro de um estado. Cor e espessura mostram quantas vezes a taxa <b>por quilômetro</b> supera a de toda a malha federal. Não existe dado aberto de volume de tráfego: é risco por quilômetro de rodovia, <b>não por veículo que passa</b>. Rodovia movimentada aparece acima de rodovia perigosa e vazia.</p>
   <div class="controls">
-    <fieldset><legend>Gravidade</legend><div class="seg" id="layer"></div></fieldset>
-    <fieldset><legend>Tipo de dia</legend><div class="seg" id="daytype"></div></fieldset>
-    <fieldset><legend>Horário</legend><div class="seg" id="window"></div></fieldset>
+    <fieldset><legend>Gravidade</legend><div class="seg" id="sev"></div></fieldset>
+    <fieldset><legend>Período</legend><div class="seg" id="per"></div></fieldset>
+    <fieldset><legend>Unidade</legend><div class="seg" id="unit"></div></fieldset>
+    <fieldset><legend>Linha</legend><div class="seg" id="mode"></div></fieldset>
+    <label>UF <select id="uf"><option value="">Todas</option></select></label>
   </div>
 </header>
 <main>
-  <div id="map" role="img" aria-label="Mapa do Brasil com os trechos de rodovia federal coloridos pelo risco previsto. A tabela ao lado lista os trechos de maior risco."></div>
+  <div id="map" role="img" aria-label="Mapa do Brasil com as rodovias federais desenhadas como linhas, mais escuras e grossas onde a taxa de acidentes por quilômetro é maior. A tabela ao lado traz os mesmos números."></div>
   <aside>
-    <h2>Risco em relação à média</h2>
-    <div class="legend" id="legend"></div>
-    <p class="note">Grave ou fatal: acidente com pelo menos um ferido grave ou um morto. Cada camada é comparada com a média dela mesma.</p>
-    <p class="note">Risco baixo não quer dizer trecho seguro: o modelo só conhece acidentes registrados pela PRF e não sabe quantos veículos passam em cada trecho.</p>
-    <h2>20 trechos de maior risco nesta seleção</h2>
-    <table>
-      <thead><tr><th>Trecho</th><th>Município</th><th class="num">× média</th><th class="num" id="hist-head"></th></tr></thead>
-      <tbody id="top"></tbody>
-    </table>
+    <section id="overview">
+      <h2>Taxa por km em relação à média da malha federal</h2>
+      <div class="legend" id="legend"></div>
+      <p class="note" id="legend-note"></p>
+      <h2 id="rank-title"></h2>
+      <div class="row">
+        <label>Ordenar por <select id="sort">
+          <option value="rate">taxa por 100 km</option>
+          <option value="count">total</option>
+          <option value="leth">letalidade (mortes por 100 acidentes)</option>
+          <option value="spread">risco mais espalhado</option>
+          <option value="conc">risco mais concentrado</option>
+        </select></label>
+        <label><input type="checkbox" id="short"> incluir corredores com menos de 50 km</label>
+      </div>
+      <table id="rank">
+        <thead><tr><th class="num">#</th><th>Corredor</th><th id="rank-head"></th><th class="num">× média</th><th>Padrão</th><th>12 meses</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="note" id="rank-more" style="margin-top:8px"></p>
+      <p class="note"><b>Padrão</b> diz como o acidente grave se distribui ao longo do corredor, em blocos de 10 km: espalhado de ponta a ponta, concentrado em pontos críticos ou misto. <b>12 meses</b> compara os últimos 12 meses com os 12 anteriores e só aponta alta ou queda quando a diferença é maior que a oscilação normal da contagem.</p>
+    </section>
+    <section id="detail" hidden></section>
   </aside>
 </main>
 <script>
 const PAYLOAD = /*__DATA__*/null;
 
-// Faixas de risco relativo: um só matiz, do claro ao escuro, e pontos maiores
-// nas faixas altas para a leitura não depender só da cor.
+// ---------------------------------------------------------------- constantes
+const C = PAYLOAD.corridors, R = PAYLOAD.roads, NAT = PAYLOAD.national;
+const SEVS = [
+  { label: "Com vítima",     one: "acidente com vítima",     many: "acidentes com vítima" },
+  { label: "Grave ou fatal", one: "acidente grave ou fatal", many: "acidentes graves ou fatais" },
+  { label: "Mortes",         one: "morte",                   many: "mortes" },
+];
+const PERS = [
+  { label: "12 meses", title: `${PAYLOAD.history_from["12m"]} a ${PAYLOAD.history_to}`, years: 1 },
+  { label: "36 meses", title: `${PAYLOAD.history_from["36m"]} a ${PAYLOAD.history_to}`, years: 3 },
+  { label: `Previsão de ${PAYLOAD.month_label}`, title: `previsão do modelo para ${PAYLOAD.month_label}`, years: 0 },
+];
+const UNITS = ["Rodovia por UF", "Rodovia inteira"];
+const MODES = ["Corredor inteiro", "Perfil ao longo do km"];
+// Onde: um só matiz, do claro ao escuro, e linha mais grossa nas faixas altas
+// para a leitura não depender só da cor.
 const BINS = [
-  { min: 0,  label: "abaixo da média",  color: "#84b9f3", radius: 2.0 },
-  { min: 1,  label: "1 a 2 × a média",  color: "#519ced", radius: 2.5 },
-  { min: 2,  label: "2 a 5 ×",          color: "#257de0", radius: 3.5 },
-  { min: 5,  label: "5 a 10 ×",         color: "#1b64be", radius: 5.0 },
-  { min: 10, label: "10 × ou mais",     color: "#0e3d7e", radius: 7.0 },
+  { min: 0,   label: "menos da metade da média", color: "#e9967c", width: 1.2 },
+  { min: 0.5, label: "0,5 a 1 × a média",        color: "#e06d48", width: 1.8 },
+  { min: 1,   label: "1 a 2 ×",                  color: "#c64624", width: 2.6 },
+  { min: 2,   label: "2 a 4 ×",                  color: "#9b2c13", width: 3.6 },
+  { min: 4,   label: "4 × ou mais",              color: "#66190a", width: 5.0 },
 ];
-// Camadas: o que o modelo prevê. `prefix` são as colunas de risco relativo;
-// `hist` é a coluna de histórico mostrada na tabela.
-const LAYERS = [
-  { label: "Qualquer vítima", title: "acidentes com vítima",       prefix: "r", hist: "victims12", histHead: "Acid. 12m" },
-  { label: "Grave ou fatal",  title: "acidentes graves ou fatais", prefix: "s", hist: "severe36",  histHead: "Graves 36m" },
+// Quando: outro matiz, para a matriz de dia e horário não se confundir com o mapa.
+const WHEN = [
+  { min: 0,    color: "#cce3fd", ink: "#1a1a1a" },
+  { min: 0.5,  color: "#9dc8f7", ink: "#1a1a1a" },
+  { min: 0.8,  color: "#6aabf1", ink: "#1a1a1a" },
+  { min: 1.25, color: "#257de0", ink: "#ffffff" },
+  { min: 2,    color: "#0e3d7e", ink: "#ffffff" },
 ];
-const DAY_TYPES = ["Dia útil", "Fim de semana ou feriado"];
-const WINDOWS = ["00h–06h", "06h–12h", "12h–18h", "18h–24h"];
-const SLOTS = DAY_TYPES.length * WINDOWS.length;
-const state = { layer: 0, day: 0, window: 3 };
-const fmt = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const PATTERNS = {
+  ponta_a_ponta:   { tag: "ponta a ponta",   lead: "Risco espalhado de ponta a ponta" },
+  misto:           { tag: "misto",           lead: "Padrão misto" },
+  pontos_criticos: { tag: "pontos críticos", lead: "Risco concentrado em pontos críticos" },
+  sem_base:        { tag: "–",               lead: "Sem base para classificar o padrão" },
+};
+const TRENDS = { alta: "▲ alta", queda: "▼ queda", estavel: "→ estável", sem_base: "–" };
+const DAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+const WINDOWS = ["00–06h", "06–12h", "12–18h", "18–24h"];
+const RANK_LIMIT = 40;
+const CHART = { W: 428, H: 170, l: 30, r: 6, t: 26, b: 20 };
 
-document.getElementById("month").textContent = PAYLOAD.month_label;
+const state = { sev: 1, per: 1, unit: 0, mode: 0, uf: "", sort: "rate", short: false, all: false, sel: null, cmp: null };
+// Camada do payload: 12 meses (0-2), 36 meses (3-5), previsão (6-7).
+const layerIndex = () => state.per * 3 + state.sev;
+const matrixIndex = () => (state.per === 2 ? 3 + state.sev : state.sev);
 
-function radios(containerId, name, labels, key) {
+const nf = d => new Intl.NumberFormat("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const f0 = nf(0), f1 = nf(1), f2 = nf(2);
+const pct = v => (v == null ? "–" : `${f0.format(v * 100)}%`);
+const times = v => `${f1.format(v)} ×`;
+// Nomes de município vêm do boletim: todo texto do payload passa por aqui antes de virar HTML.
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+const plural = (n, noun) => `${Number.isInteger(n) ? f0.format(n) : f1.format(n)} ${n === 1 ? noun.one : noun.many}`;
+const binOf = (bins, v) => [...bins].reverse().find(b => v >= b.min) || bins[0];
+
+// ------------------------------------------------------ decodifica o payload
+C.forEach((c, ci) => {
+  c.idx = ci;
+  c.n = c.raw[0].length;
+  c.km = new Int32Array(c.n);
+  let at = 0;
+  c.runs.forEach(([start, len]) => { for (let k = 0; k < len; k++) c.km[at++] = start + k; });
+  c.lon = new Float64Array(c.n).fill(NaN);
+  c.lat = new Float64Array(c.n).fill(NaN);
+  c.ranges = [];
+  c.bbox = [Infinity, Infinity, -Infinity, -Infinity];
+  c.parts.forEach(([i0, lons, lats]) => {
+    let lon = 0, lat = 0;
+    lons.forEach((d, k) => {
+      lon += d; lat += lats[k];
+      const x = lon / PAYLOAD.coord_scale, y = lat / PAYLOAD.coord_scale;
+      c.lon[i0 + k] = x; c.lat[i0 + k] = y;
+      c.bbox = [Math.min(c.bbox[0], x), Math.min(c.bbox[1], y), Math.max(c.bbox[2], x), Math.max(c.bbox[3], y)];
+    });
+    c.ranges.push([i0, i0 + lons.length - 1]);
+  });
+  c.ufs = [c.uf];
+});
+R.forEach((r, ri) => {
+  r.idx = ri;
+  r.ufs = r.members.map(m => C[m].uf);
+  r.members.forEach(m => { C[m].road = ri; });
+});
+const itemsOf = unit => (unit === 0 ? C : R);
+const membersOf = item => (item.members ? item.members.map(m => C[m]) : [item]);
+const placeAt = (c, i) => {
+  let name = "";
+  for (const [start, place] of c.places) { if (start > i) break; name = place; }
+  return name;
+};
+
+// ------------------------------------------------------------------ controles
+function radios(containerId, labels, key, onChange) {
   const el = document.getElementById(containerId);
   labels.forEach((text, i) => {
     const label = document.createElement("label");
-    label.innerHTML = `<input type="radio" name="${name}" value="${i}" ${state[key] === i ? "checked" : ""}><span>${text}</span>`;
-    label.querySelector("input").addEventListener("change", () => { state[key] = i; render(); });
+    const input = Object.assign(document.createElement("input"), { type: "radio", name: containerId, value: i, checked: state[key] === i });
+    const span = document.createElement("span");
+    span.textContent = text;
+    input.addEventListener("change", () => { state[key] = i; if (onChange) onChange(); render(); });
+    label.append(input, span);
     el.appendChild(label);
   });
 }
-radios("layer", "layer", LAYERS.map(l => l.label), "layer");
-radios("daytype", "daytype", DAY_TYPES, "day");
-radios("window", "window", WINDOWS, "window");
+function syncRadios() {
+  // O modelo prevê acidente, não morte: na previsão a camada "Mortes" não existe.
+  if (state.per === 2 && state.sev === 2) state.sev = 1;
+  document.querySelectorAll("#sev input").forEach((input, i) => {
+    input.disabled = state.per === 2 && i === 2;
+    input.checked = state.sev === i;
+  });
+}
+radios("sev", SEVS.map(s => s.label), "sev");
+radios("per", PERS.map(p => p.label), "per");
+radios("unit", UNITS, "unit", () => { state.sel = null; state.cmp = null; });
+radios("mode", MODES, "mode");
+const ufSelect = document.getElementById("uf");
+[...new Set(C.map(c => c.uf))].sort().forEach(uf => ufSelect.add(new Option(uf, uf)));
+ufSelect.addEventListener("change", () => { state.uf = ufSelect.value; state.all = false; render(); fitTo(visibleCorridors()); });
+document.getElementById("sort").addEventListener("change", e => { state.sort = e.target.value; state.all = false; render(); });
+document.getElementById("short").addEventListener("change", e => { state.short = e.target.checked; render(); });
 
 document.getElementById("legend").innerHTML = BINS.map(b =>
-  `<span class="dot" style="width:${b.radius * 2 + 4}px;height:${b.radius * 2 + 4}px;background:${b.color}"></span><span>${b.label}</span>`
+  `<svg width="44" height="12" aria-hidden="true"><line x1="3" y1="6" x2="41" y2="6" stroke="${b.color}" stroke-width="${b.width * 1.6}" stroke-linecap="round"/></svg><span>${b.label}</span>`
 ).join("");
 
-// Linha do payload: [lon, lat, trecho, município, acidentes com vítima 12m,
-// graves ou fatais 36m, mortos 36m, feridos graves 36m, colisões frontais 36m,
-// atropelamentos 36m, r0..r7, s0..s7]
-const RISK_START = PAYLOAD.risk_start;
-const riskProp = (window = state.window) =>
-  `${LAYERS[state.layer].prefix}${state.day * WINDOWS.length + window}`;
-const features = PAYLOAD.rows.map((row, i) => {
-  const props = { id: row[2], municipio: row[3], victims12: row[4], severe36: row[5], deaths36: row[6], injured36: row[7], frontal36: row[8], pedestrian36: row[9] };
-  LAYERS.forEach((layer, l) => {
-    for (let k = 0; k < SLOTS; k++) props[`${layer.prefix}${k}`] = row[RISK_START + l * SLOTS + k];
-  });
-  return { type: "Feature", id: i, geometry: { type: "Point", coordinates: [row[0], row[1]] }, properties: props };
-});
-
-const step = (prop, key) => {
-  const expr = ["step", ["get", prop], BINS[0][key]];
-  BINS.slice(1).forEach(b => expr.push(b.min, b[key]));
-  return expr;
-};
-
-// Sem a biblioteca de mapa (página aberta offline), a tabela continua valendo.
+// ----------------------------------------------------------------------- mapa
 const hasMap = typeof maplibregl !== "undefined";
 if (!hasMap) {
-  document.getElementById("map").innerHTML = '<p class="note" style="padding:20px">O mapa precisa de internet para carregar. A tabela ao lado funciona sem ela.</p>';
+  document.getElementById("map").innerHTML = '<p class="note" style="padding:20px">O mapa precisa de internet para carregar. O ranking e o perfil de cada corredor, ao lado, funcionam sem ela.</p>';
 }
+const allBounds = C.reduce((box, c) => (c.bbox[0] === Infinity ? box : [
+  Math.min(box[0], c.bbox[0]), Math.min(box[1], c.bbox[1]), Math.max(box[2], c.bbox[2]), Math.max(box[3], c.bbox[3]),
+]), [Infinity, Infinity, -Infinity, -Infinity]);
 const map = !hasMap ? null : new maplibregl.Map({
   container: "map",
   style: "https://tiles.openfreemap.org/styles/positron",
-  center: [-51, -15], zoom: 3.6, minZoom: 3, maxZoom: 13,
+  bounds: [[allBounds[0], allBounds[1]], [allBounds[2], allBounds[3]]], fitBoundsOptions: { padding: 24 },
+  minZoom: 2.5, maxZoom: 13,
   attributionControl: { customAttribution: "Acidentes: PRF, dados abertos" },
 });
 const popup = hasMap ? new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10 }) : null;
-if (hasMap) map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
+if (hasMap) {
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
+  new ResizeObserver(() => map.resize()).observe(document.getElementById("map"));
+}
+let kmMarker = null;
+let ready = false;
 
-const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
-function tooltip(p) {
-  const rows = WINDOWS.map((w, i) => {
-    const v = p[riskProp(i)];
-    const current = i === state.window;
-    return `<div${current ? "" : ' class="muted"'}>${w}: ${current ? "<b>" : ""}${fmt.format(v)} × a média${current ? "</b>" : ""}</div>`;
-  }).join("");
-  const history =
-    `<div class="muted">12 meses: ${count(p.victims12, "acidente com vítima", "acidentes com vítima")}</div>` +
-    `<div class="muted">36 meses: ${count(p.severe36, "grave ou fatal", "graves ou fatais")} · ${count(p.deaths36, "morto", "mortos")} · ${count(p.injured36, "ferido grave", "feridos graves")}</div>` +
-    `<div class="muted">36 meses: ${count(p.frontal36, "colisão frontal", "colisões frontais")} · ${count(p.pedestrian36, "atropelamento", "atropelamentos")}</div>`;
-  return `<div class="tip"><b>${p.id.replace(/-/g, " · ").replace(/· 0*(\d+)$/, "· km $1")}</b><div class="muted">${p.municipio}</div>${history}<div class="tip-risk">${rows}</div></div>`;
+// Corredor inteiro: uma feição por corredor, com o valor dele (c) e o da
+// rodovia inteira (r). É a camada que abre com a página.
+function corridorFeatures() {
+  return C.filter(c => c.ranges.length).map(c => {
+    const coords = c.ranges.map(([i0, i1]) => {
+      const part = [];
+      for (let i = i0; i <= i1; i++) part.push([c.lon[i], c.lat[i]]);
+      return part;
+    });
+    const props = { c: c.idx, r: c.road, uf: c.uf };
+    for (let l = 0; l < c.rel.length; l++) { props[`c${l}`] = c.rel[l]; props[`r${l}`] = R[c.road].rel[l]; }
+    return { type: "Feature", geometry: { type: "MultiLineString", coordinates: coords }, properties: props };
+  });
+}
+// Perfil ao longo do km: cada parte contínua vira pedaços de até 4 km, com a
+// média móvel no meio do pedaço (s). Só é montado quando o modo é escolhido.
+function pieceFeatures() {
+  const features = [];
+  C.forEach(c => {
+    c.ranges.forEach(([i0, i1]) => {
+      for (let a = i0; a < i1; a += 4) {
+        const b = Math.min(a + 4, i1), mid = (a + b) >> 1;
+        const coords = [];
+        for (let i = a; i <= b; i++) coords.push([c.lon[i], c.lat[i]]);
+        const props = { c: c.idx, r: c.road, uf: c.uf, mid };
+        for (let l = 0; l < c.smooth.length; l++) props[`s${l}`] = c.smooth[l][mid] / 10;
+        features.push({ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: props });
+      }
+    });
+  });
+  return features;
+}
+// Um ponto por km com algum registro: é o detalhe que aparece ao aproximar.
+function kmFeatures() {
+  const features = [];
+  C.forEach(c => {
+    for (let i = 0; i < c.n; i++) {
+      if (Number.isNaN(c.lon[i])) continue;
+      const props = { c: c.idx, r: c.road, uf: c.uf, i };
+      let any = false;
+      for (let l = 0; l < c.raw.length; l++) {
+        const rel = NAT.per_km[l] ? c.raw[l][i] / NAT.per_km[l] : 0;
+        props[`q${l}`] = Math.round(rel * 10) / 10;
+        any = any || rel > 0;
+      }
+      if (any) features.push({ type: "Feature", geometry: { type: "Point", coordinates: [c.lon[i], c.lat[i]] }, properties: props });
+    }
+  });
+  return features;
 }
 
-function render() {
-  const prop = riskProp();
-  const layer = LAYERS[state.layer];
-  document.getElementById("target").textContent = layer.title;
-  document.getElementById("hist-head").textContent = layer.histHead;
-  if (hasMap && map.getLayer("segments")) {
-    map.setPaintProperty("segments", "circle-color", step(prop, "color"));
-    map.setPaintProperty("segments", "circle-radius", zoomRadius(prop));
-    map.setLayoutProperty("segments", "circle-sort-key", ["get", prop]);
+const valueProp = () => `${state.mode === 1 ? "s" : state.unit === 1 ? "r" : "c"}${layerIndex()}`;
+const stepExpr = (prop, key, factor = 1) => {
+  const expr = ["step", ["get", prop], key === "width" ? BINS[0].width * factor : BINS[0][key]];
+  BINS.slice(1).forEach(b => expr.push(b.min, key === "width" ? b.width * factor : b[key]));
+  return expr;
+};
+const widthExpr = (prop, extra = 0) =>
+  ["interpolate", ["linear"], ["zoom"], 3, ["+", stepExpr(prop, "width", 0.7), extra], 7, ["+", stepExpr(prop, "width", 1.3), extra], 11, ["+", stepExpr(prop, "width", 2.6), extra]];
+const isItem = item => ["==", ["get", item.members ? "r" : "c"], item.idx];
+const nothing = ["==", ["get", "c"], -1];
+function opacityExpr() {
+  const dimmed = [];
+  if (state.uf) dimmed.push(["!=", ["get", "uf"], state.uf]);
+  if (state.sel) dimmed.push(["all", ["!", isItem(state.sel)], ["!", state.cmp ? isItem(state.cmp) : nothing]]);
+  if (!dimmed.length) return 0.95;
+  return ["case", ["any", ...dimmed], state.sel ? 0.28 : 0.15, 0.95];
+}
+const kmRadius = prop => {
+  const base = ["min", 9, ["+", 1.2, ["*", 1.1, ["sqrt", ["get", prop]]]]];
+  return ["interpolate", ["linear"], ["zoom"], 8, ["*", base, 0.6], 12, ["*", base, 1.5]];
+};
+
+const collection = features => ({ type: "FeatureCollection", features });
+const lazy = { pieces: false, kms: false };
+// As duas camadas de detalhe só são montadas quando fazem falta: a página abre
+// com 267 linhas, não com dezenas de milhares de pedaços e pontos.
+function ensureDetail() {
+  if (state.mode === 1 && !lazy.pieces) { lazy.pieces = true; map.getSource("pieces").setData(collection(pieceFeatures())); }
+  if (map.getZoom() >= 7 && !lazy.kms) { lazy.kms = true; map.getSource("kms").setData(collection(kmFeatures())); }
+}
+
+function paintMap() {
+  if (!ready) return;
+  ensureDetail();
+  const prop = valueProp(), q = `q${layerIndex()}`;
+  const active = state.mode === 1 ? "pieces" : "lines";
+  map.setLayoutProperty("lines", "visibility", state.mode === 1 ? "none" : "visible");
+  map.setLayoutProperty("pieces", "visibility", state.mode === 1 ? "visible" : "none");
+  map.setPaintProperty(active, "line-color", stepExpr(prop, "color"));
+  map.setPaintProperty(active, "line-width", widthExpr(prop));
+  map.setPaintProperty(active, "line-opacity", opacityExpr());
+  map.setLayoutProperty(active, "line-sort-key", ["get", prop]);
+  const corridorProp = `${state.unit === 1 ? "r" : "c"}${layerIndex()}`;
+  map.setPaintProperty("selected", "line-width", widthExpr(corridorProp, state.mode === 1 ? 7 : 4));
+  map.setFilter("selected", ["any", state.sel ? isItem(state.sel) : nothing, state.cmp ? isItem(state.cmp) : nothing]);
+  map.setFilter("kms", [">", ["get", q], 0]);
+  map.setPaintProperty("kms", "circle-radius", kmRadius(q));
+  map.setPaintProperty("kms", "circle-opacity", opacityExpr());
+  map.setPaintProperty("kms", "circle-stroke-opacity", opacityExpr());
+}
+
+function fitTo(corridors, maxZoom = 8.5) {
+  if (!hasMap) return;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  corridors.forEach(c => {
+    if (c.bbox[0] === Infinity) return;
+    box[0] = Math.min(box[0], c.bbox[0]); box[1] = Math.min(box[1], c.bbox[1]);
+    box[2] = Math.max(box[2], c.bbox[2]); box[3] = Math.max(box[3], c.bbox[3]);
+  });
+  if (box[0] !== Infinity) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: 50, maxZoom, duration: 600 });
+}
+const visibleCorridors = () => C.filter(c => !state.uf || c.uf === state.uf);
+const rateUnit = () => (PERS[state.per].years ? "por 100 km por ano" : "esperados por 100 km no mês");
+
+function lineTip(p) {
+  const l = layerIndex(), sev = SEVS[state.sev], per = PERS[state.per];
+  const item = state.unit === 1 ? R[p.r] : C[p.c];
+  const c = C[p.c];
+  let html = `<b>${esc(item.id)}</b> <span class="muted">· ${f0.format(item.ext)} km</span>` +
+    `<div>${esc(sev.label)}, ${esc(per.label.toLowerCase())}: <b>${f1.format(item.rate[l])}</b> ${rateUnit()} · <b>${times(item.rel[l])}</b> a média</div>` +
+    `<div class="muted">${esc(PATTERNS[item.pattern].lead)}</div>`;
+  if (state.mode === 1) {
+    html += `<div class="rule">Perto do km ${c.km[p.mid]}/${esc(c.uf)} (${esc(placeAt(c, p.mid))}): média móvel de 11 km em <b>${times(c.smooth[l][p.mid] / 10)}</b> a média</div>`;
   }
-  const top = [...features].sort((a, b) => b.properties[prop] - a.properties[prop]).slice(0, 20);
-  const body = document.getElementById("top");
-  body.innerHTML = top.map((f, i) => {
-    const p = f.properties;
-    const [uf, br, km] = p.id.split("-");
-    return `<tr data-i="${i}"><td>BR-${br}/${uf} km ${Number(km)}</td><td>${p.municipio}</td><td class="num">${fmt.format(p[prop])}</td><td class="num">${p[layer.hist]}</td></tr>`;
-  }).join("");
-  if (hasMap) body.querySelectorAll("tr").forEach(tr => tr.addEventListener("click", () => {
-    const f = top[Number(tr.dataset.i)];
-    map.flyTo({ center: f.geometry.coordinates, zoom: 10 });
-    popup.setLngLat(f.geometry.coordinates).setHTML(tooltip(f.properties)).addTo(map);
-  }));
+  return `<div class="tip">${html}<div class="muted" style="margin-top:4px">Clique para abrir o perfil</div></div>`;
 }
-
-// O raio cresce com o zoom; a faixa de risco define o tamanho relativo.
-function zoomRadius(prop) {
-  const scaled = factor => {
-    const expr = ["step", ["get", prop], BINS[0].radius * factor];
-    BINS.slice(1).forEach(b => expr.push(b.min, b.radius * factor));
-    return expr;
-  };
-  return ["interpolate", ["linear"], ["zoom"], 3, scaled(0.6), 7, scaled(1), 12, scaled(2.2)];
+function kmTip(p) {
+  const c = C[p.c], i = p.i;
+  const line = (label, base) => `<div class="muted">${label}: ${plural(c.raw[base][i], SEVS[0])} · ${plural(c.raw[base + 1][i], SEVS[1])} · ${plural(c.raw[base + 2][i], SEVS[2])}</div>`;
+  const rel = l => (NAT.per_km[l] ? c.raw[l][i] / NAT.per_km[l] : 0);
+  return `<div class="tip"><b>${esc(c.id)} · km ${c.km[i]}</b><div class="muted">${esc(placeAt(c, i))}</div>` +
+    line("36 meses", 3) + line("12 meses", 0) +
+    `<div class="rule">Previsão de ${esc(PAYLOAD.month_label)}: <b>${times(rel(6))}</b> a média em acidente com vítima, <b>${times(rel(7))}</b> em grave ou fatal</div></div>`;
 }
 
 if (hasMap) map.on("load", () => {
-  map.addSource("segments", { type: "geojson", data: { type: "FeatureCollection", features } });
-  // Os pontos entram abaixo dos rótulos do mapa base, para não cobrir os nomes das cidades.
-  const firstLabel = map.getStyle().layers.find(l => l.type === "symbol");
-  map.addLayer({
-    id: "segments", type: "circle", source: "segments",
-    layout: { "circle-sort-key": ["get", riskProp()] },
-    paint: {
-      "circle-color": step(riskProp(), "color"),
-      "circle-radius": zoomRadius(riskProp()),
-      "circle-stroke-color": "#ffffff",
-      "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 0, 8, 0.8],
-      "circle-opacity": 0.9,
-    },
-  }, firstLabel && firstLabel.id);
-  map.on("mousemove", "segments", e => {
-    map.getCanvas().style.cursor = "pointer";
-    const f = e.features[0];
-    popup.setLngLat(f.geometry.coordinates).setHTML(tooltip(f.properties)).addTo(map);
+  map.addSource("lines", { type: "geojson", data: collection(corridorFeatures()), tolerance: 0.6 });
+  map.addSource("pieces", { type: "geojson", data: collection([]) });
+  map.addSource("kms", { type: "geojson", data: collection([]) });
+  // As linhas entram abaixo dos rótulos do mapa base, para não cobrir os nomes das cidades.
+  const firstLabel = (map.getStyle().layers.find(l => l.type === "symbol") || {}).id;
+  const round = { "line-cap": "round", "line-join": "round" };
+  map.addLayer({ id: "selected", type: "line", source: "lines", layout: round, paint: { "line-color": "#1a1a1a", "line-width": 6 }, filter: nothing }, firstLabel);
+  map.addLayer({ id: "lines", type: "line", source: "lines", layout: round, paint: { "line-color": "#c64624", "line-width": 2 } }, firstLabel);
+  map.addLayer({ id: "pieces", type: "line", source: "pieces", layout: { ...round, visibility: "none" }, paint: { "line-color": "#c64624", "line-width": 2 } }, firstLabel);
+  map.addLayer({ id: "kms", type: "circle", source: "kms", minzoom: 8, paint: { "circle-color": "#ffffff", "circle-stroke-color": "#1a1a1a", "circle-stroke-width": 1.2, "circle-radius": 2 } }, firstLabel);
+  map.addLayer({ id: "hit", type: "line", source: "lines", paint: { "line-color": "#000000", "line-opacity": 0, "line-width": 16 } });
+  ready = true;
+  paintMap();
+
+  map.on("mousemove", e => {
+    const km = map.getZoom() >= 8 ? map.queryRenderedFeatures(e.point, { layers: ["kms"] })[0] : null;
+    const around = [[e.point.x - 7, e.point.y - 7], [e.point.x + 7, e.point.y + 7]];
+    const line = km ? null : state.mode === 1
+      ? map.queryRenderedFeatures(around, { layers: ["pieces"] })[0]
+      : map.queryRenderedFeatures(e.point, { layers: ["hit"] })[0];
+    map.getCanvas().style.cursor = km || line ? "pointer" : "";
+    if (km) popup.setLngLat(km.geometry.coordinates).setHTML(kmTip(km.properties)).addTo(map);
+    else if (line) popup.setLngLat(e.lngLat).setHTML(lineTip(line.properties)).addTo(map);
+    else popup.remove();
   });
-  map.on("mouseleave", "segments", () => { map.getCanvas().style.cursor = ""; popup.remove(); });
-  render();
+  map.on("mouseout", () => popup.remove());
+  map.on("zoomend", ensureDetail);
+  map.on("click", e => {
+    const hit = map.queryRenderedFeatures(e.point, { layers: ["kms", "hit"] })[0];
+    if (!hit) return;
+    select(state.unit === 1 ? R[hit.properties.r] : C[hit.properties.c], false);
+  });
 });
+
+// -------------------------------------------------------------------- ranking
+function rankedItems() {
+  const l = layerIndex();
+  let items = itemsOf(state.unit).filter(it => (!state.uf || it.ufs.includes(state.uf)) && (state.short || it.ext >= 50));
+  const by = {
+    rate: (a, b) => b.rate[l] - a.rate[l],
+    count: (a, b) => b.count[l] - a.count[l],
+    leth: (a, b) => (b.leth ?? -1) - (a.leth ?? -1),
+    spread: (a, b) => a.conc - b.conc,
+    conc: (a, b) => b.conc - a.conc,
+  }[state.sort];
+  if (state.sort === "spread" || state.sort === "conc") items = items.filter(it => it.pattern !== "sem_base");
+  // Letalidade com poucas dezenas de acidentes é ruído.
+  if (state.sort === "leth") items = items.filter(it => it.count[3] >= 100);
+  return items.sort(by);
+}
+
+function renderRanking() {
+  const l = layerIndex(), sev = SEVS[state.sev], per = PERS[state.per];
+  const items = rankedItems();
+  const shown = state.all ? items : items.slice(0, RANK_LIMIT);
+  const top = Math.max(...items.map(it => it.rate[l]), 1e-9);
+  document.getElementById("rank-title").textContent =
+    `${UNITS[state.unit]}${state.uf ? " · " + state.uf : ""} · ${sev.many}, ${per.title}`;
+  document.getElementById("rank-head").textContent = per.years ? "Por 100 km/ano" : "Por 100 km no mês";
+  const body = document.querySelector("#rank tbody");
+  body.innerHTML = shown.map((it, i) => {
+    const trend = it.trend[state.sev][0];
+    const extra = state.sort === "leth" ? ` · ${f1.format(it.leth)} mortes/100 acid.` : state.sort === "count" ? ` · total ${f0.format(it.count[l])}` : "";
+    return `<tr data-id="${esc(it.id)}" tabindex="0"><td class="num">${i + 1}</td>` +
+      `<td>${esc(it.id)}<div class="small">${f0.format(it.ext)} km${extra}</div></td>` +
+      `<td>${f1.format(it.rate[l])}<span class="bar" style="width:${Math.max(2, 100 * it.rate[l] / top)}%;background:${binOf(BINS, it.rel[l]).color}"></span></td>` +
+      `<td class="num">${f1.format(it.rel[l])}</td><td>${PATTERNS[it.pattern].tag}</td><td>${TRENDS[trend]}</td></tr>`;
+  }).join("");
+  body.querySelectorAll("tr").forEach(tr => {
+    const open = () => select(itemsOf(state.unit).find(it => it.id === tr.dataset.id), true);
+    tr.addEventListener("click", open);
+    tr.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
+  });
+  const more = document.getElementById("rank-more");
+  more.innerHTML = items.length > shown.length
+    ? `Mostrando ${shown.length} de ${items.length}. <button class="link" id="show-all">Mostrar todos</button>`
+    : `${items.length} corredores.`;
+  const button = document.getElementById("show-all");
+  if (button) button.addEventListener("click", () => { state.all = true; renderRanking(); });
+  document.getElementById("legend-note").innerHTML = state.mode === 1
+    ? "Cada pedaço da linha mostra a <b>média móvel de 11 km</b> em torno dele: o trecho escuro é o ponto crítico, a linha escura inteira é a rodovia perigosa de ponta a ponta. Aproxime para ver cada quilômetro."
+    : "A linha inteira tem a cor do <b>corredor</b>: a taxa dele por km dividida pela de toda a malha. Risco baixo não quer dizer rodovia segura: só entram acidentes registrados pela PRF.";
+}
+
+// ------------------------------------------------------ perfil ao longo do km
+// Junta os quilômetros de um corredor (ou das UFs de uma rodovia) em uma fila só.
+function profile(item) {
+  const l = layerIndex(), perKm = NAT.per_km[l];
+  const points = [], breaks = [];
+  membersOf(item).forEach(c => {
+    if (points.length) breaks.push({ at: points.length, label: c.uf });
+    for (let i = 0; i < c.n; i++) {
+      if (i > 0 && c.km[i] !== c.km[i - 1] + 1) breaks.push({ at: points.length, label: "" });
+      points.push({ c, i, raw: c.raw[l][i], smooth: c.smooth[l][i] / 10 * perKm });
+    }
+  });
+  return { points, breaks, perKm, first: item.members ? membersOf(item)[0].uf : "" };
+}
+
+function chartSvg(item, prof, yMax, key) {
+  const { W, H } = CHART, m = CHART;
+  const n = prof.points.length, w = W - m.l - m.r, h = H - m.t - m.b;
+  const x = i => m.l + (n > 1 ? (i / (n - 1)) * w : w / 2);
+  const y = v => m.t + h - Math.min(v, yMax) / yMax * h;
+  const bars = prof.points.map((p, i) => (p.raw > 0 ? `M${x(i).toFixed(1)},${m.t + h}V${y(p.raw).toFixed(1)}` : "")).join("");
+  const line = prof.points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.smooth).toFixed(1)}`).join("");
+  const area = `${line}L${x(n - 1).toFixed(1)},${m.t + h}L${x(0).toFixed(1)},${m.t + h}Z`;
+  const digits = yMax < 3 ? (yMax < 0.3 ? 2 : 1) : 0;
+  const grid = [0, yMax / 2, yMax].map(v =>
+    `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="#e3e3e3"/><text x="${m.l - 5}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5c5c5c">${nf(digits).format(v)}</text>`).join("");
+  // Divisa de UF: linha cheia e sigla (só quando cabe). Lacuna sem registro: tracejado.
+  let lastLabel = prof.first ? m.l + 16 : -Infinity;
+  const marks = prof.breaks.filter(b => b.label || !prof.first).map(b => {
+    const fits = b.label && x(b.at) - lastLabel > 24 && x(b.at) < W - m.r - 16;
+    if (fits) lastLabel = x(b.at);
+    return `<line x1="${x(b.at)}" x2="${x(b.at)}" y1="${m.t}" y2="${m.t + h}" stroke="#9a9a9a" stroke-dasharray="${b.label ? "0" : "2 3"}"/>` +
+      (fits ? `<text x="${x(b.at) + 3}" y="${H - 5}" font-size="11" fill="#5c5c5c">${esc(b.label)}</text>` : "");
+  }).join("");
+  // Rótulo direto só nos picos da média móvel acima da média nacional, afastados entre si.
+  const peaks = [];
+  [...prof.points.keys()].sort((a, b) => prof.points[b].smooth - prof.points[a].smooth).some(i => {
+    if (prof.points[i].smooth <= prof.perKm) return true;
+    if (peaks.every(p => Math.abs(x(p) - x(i)) > 125)) peaks.push(i);
+    return peaks.length === 3;
+  });
+  const peakMarks = peaks.map(i => {
+    const p = prof.points[i], anchor = x(i) < 110 ? "start" : x(i) > W - 110 ? "end" : "middle";
+    return `<circle cx="${x(i)}" cy="${y(p.smooth)}" r="3.5" fill="#66190a" stroke="#fff" stroke-width="2"/>` +
+      `<text x="${x(i)}" y="${Math.max(11, y(p.smooth) - 8)}" text-anchor="${anchor}" font-size="11" fill="#1a1a1a" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(placeAt(p.c, p.i))} · km ${p.c.km[p.i]}</text>`;
+  }).join("");
+  const mean = prof.perKm <= yMax
+    ? `<line x1="${m.l}" x2="${W - m.r}" y1="${y(prof.perKm)}" y2="${y(prof.perKm)}" stroke="#1a1a1a" stroke-dasharray="5 4" stroke-width="1"/>` : "";
+  const first = prof.points[0], last = prof.points[n - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" data-chart="${key}" role="img" aria-label="Perfil de ${esc(item.id)} ao longo do km">` +
+    grid + `<path d="${area}" fill="#e9967c" fill-opacity=".35"/>` +
+    `<path d="${bars}" stroke="#c64624" stroke-opacity="${Math.max(0.15, Math.min(0.55, 0.7 * w / n)).toFixed(2)}" stroke-width="${Math.max(0.6, Math.min(2, w / n - 0.5)).toFixed(2)}" fill="none"/>` +
+    mean + `<path d="${line}" fill="none" stroke="#66190a" stroke-width="2" stroke-linejoin="round"/>` + marks + peakMarks +
+    (prof.first
+      ? `<text x="${m.l}" y="${H - 5}" font-size="11" fill="#5c5c5c">${esc(prof.first)}</text>`
+      : `<text x="${m.l}" y="${H - 5}" font-size="11" fill="#5c5c5c">km ${first.c.km[first.i]}</text>` +
+        `<text x="${W - m.r}" y="${H - 5}" font-size="11" fill="#5c5c5c" text-anchor="end">km ${last.c.km[last.i]}</text>`) +
+    `<line class="cross" x1="0" x2="0" y1="${m.t}" y2="${m.t + h}" stroke="#1a1a1a" stroke-width="1" visibility="hidden"/></svg>`;
+}
+
+function wireChart(svg, prof, readout) {
+  const sev = SEVS[state.sev], per = PERS[state.per];
+  const idle = "Passe o mouse no perfil para ler cada quilômetro; clique para ir até ele no mapa.";
+  const n = prof.points.length, w = CHART.W - CHART.l - CHART.r;
+  readout.textContent = idle;
+  const at = e => {
+    const box = svg.getBoundingClientRect();
+    const px = (e.clientX - box.left) / box.width * CHART.W;
+    return Math.round(Math.min(1, Math.max(0, (px - CHART.l) / w)) * (n - 1));
+  };
+  const cross = svg.querySelector(".cross");
+  svg.addEventListener("pointermove", e => {
+    const i = at(e), p = prof.points[i];
+    const cx = CHART.l + (n > 1 ? i / (n - 1) : 0.5) * w;
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+    const value = per.years ? plural(p.raw, sev) : `${f2.format(p.raw)} ${sev.many} esperados`;
+    readout.innerHTML = `<b>${esc(p.c.id)} · km ${p.c.km[p.i]}</b> · ${esc(placeAt(p.c, p.i))}<br>neste km: <b>${value}</b> · média móvel de 11 km: <b>${f2.format(p.smooth)}</b> por km (${times(prof.perKm ? p.smooth / prof.perKm : 0)} a média)`;
+    if (hasMap && !Number.isNaN(p.c.lon[p.i])) {
+      if (!kmMarker) kmMarker = new maplibregl.Marker({ element: Object.assign(document.createElement("div"), { className: "km-marker" }) });
+      kmMarker.setLngLat([p.c.lon[p.i], p.c.lat[p.i]]).addTo(map);
+    }
+  });
+  svg.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); readout.textContent = idle; if (kmMarker) kmMarker.remove(); });
+  svg.addEventListener("click", e => {
+    const p = prof.points[at(e)];
+    if (hasMap && !Number.isNaN(p.c.lon[p.i])) map.flyTo({ center: [p.c.lon[p.i], p.c.lat[p.i]], zoom: 10.5 });
+  });
+}
+
+function matrixHtml(item) {
+  const values = item.matrix[matrixIndex()], forecast = state.per === 2;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const head = `<thead><tr><th></th>${WINDOWS.map(w => `<th>${w}</th>`).join("")}</tr></thead>`;
+  const rows = DAYS.map((day, d) => `<tr><th scope="row">${day}</th>` + WINDOWS.map((w, k) => {
+    const v = values[d * WINDOWS.length + k], rel = mean ? v / mean : 0;
+    const bin = binOf(WHEN, rel);
+    const title = forecast ? `${f2.format(rel)} × a média do corredor` : `${f0.format(v)} (${f1.format(rel)} × a média do corredor)`;
+    return `<td style="background:${bin.color};color:${bin.ink}" title="${day}, ${w}: ${title}">${forecast ? f1.format(rel) : f0.format(v)}</td>`;
+  }).join("") + "</tr>").join("");
+  return `<div><div class="small" style="margin-bottom:4px">${esc(item.id)}</div><table class="matrix">${head}<tbody>${rows}</tbody></table></div>`;
+}
+
+function lede(item) {
+  const p = PATTERNS[item.pattern];
+  if (item.pattern === "sem_base") {
+    return `<b>${p.lead}.</b> O corredor tem menos de 50 km ou menos de 30 acidentes graves em 36 meses.`;
+  }
+  const empty = item.empty === 0
+    ? "nenhum bloco de 10 km ficou 36 meses sem acidente grave"
+    : `${pct(item.empty)} da extensão ficou 36 meses sem acidente grave`;
+  return `<b>${p.lead}.</b> Metade dos acidentes graves está em ${pct(item.half)} da extensão; ${empty}; ` +
+    `${pct(item.above)} da extensão está acima da mediana nacional. Índice de concentração: ${f2.format(item.conc)} ` +
+    `(0 = espalhado como o acaso, 1 = tudo em um bloco).`;
+}
+
+function statsTable(a, b) {
+  const cols = b ? [a, b] : [a];
+  const cell = fn => cols.map(it => `<td class="num">${fn(it)}</td>`).join("");
+  const rate = (l, digits = 1) => it => `${nf(digits).format(it.rate[l])} <span class="small">(${times(it.rel[l])})</span>`;
+  const trend = it => { const t = it.trend[state.sev]; return `${TRENDS[t[0]]} <span class="small">${f0.format(t[3])} → ${f0.format(t[2])}</span>`; };
+  const nat = l => f1.format(NAT.per_km[l] * 100 / (l < 6 ? PERS[Math.floor(l / 3)].years : 1));
+  const rows = [
+    ["Extensão com registro", cell(it => `${f0.format(it.ext)} km`), `${f0.format(NAT.extent_km)} km`],
+    ["Mortes em 36 meses", cell(it => f0.format(it.count[5])), ""],
+    ["Mortes por 100 km/ano", cell(rate(5)), nat(5)],
+    ["Graves ou fatais por 100 km/ano", cell(rate(4)), nat(4)],
+    ["Com vítima por 100 km/ano", cell(rate(3)), nat(3)],
+    ["Participação de graves", cell(it => pct(it.share)), pct(NAT.severe_share)],
+    ["Mortes por 100 acidentes com vítima", cell(it => (it.leth == null ? "–" : f1.format(it.leth))), f1.format(NAT.lethality)],
+    [`Graves esperados em ${esc(PAYLOAD.month_label)}, por 100 km`, cell(rate(7, 2)), f2.format(NAT.per_km[7] * 100)],
+    [`${SEVS[state.sev].label}: 12 meses contra os 12 anteriores`, cell(trend), ""],
+    ["Padrão ao longo do km", cell(it => PATTERNS[it.pattern].tag), ""],
+  ];
+  const head = `<tr><th>Indicador</th>${cols.map(it => `<th class="num">${esc(it.id)}</th>`).join("")}<th class="num">Malha</th></tr>`;
+  return `<table><thead>${head}</thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td>${r[1]}<td class="num small">${r[2]}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function renderDetail() {
+  const el = document.getElementById("detail"), overview = document.getElementById("overview");
+  const item = state.sel;
+  el.hidden = !item; overview.hidden = !!item;
+  if (!item) return;
+  const sev = SEVS[state.sev], per = PERS[state.per];
+  const others = itemsOf(state.unit).filter(it => it !== item);
+  const shown = state.cmp ? [item, state.cmp] : [item];
+  const profs = shown.map(profile);
+  const smoothMax = Math.max(...profs.map(p => Math.max(...p.points.map(q => q.smooth))));
+  const yMax = Math.max(smoothMax * 1.25, profs[0].perKm * 2, 1e-6);
+  const first = membersOf(item)[0], last = membersOf(item).slice(-1)[0];
+  const where = item.members
+    ? esc(item.ufs.join(" → "))
+    : `km ${item.km0} a ${item.km1} · ${esc(placeAt(first, 0))} a ${esc(placeAt(last, last.n - 1))}`;
+  const unitText = per.years ? `${sev.many} por km em ${per.label}` : `${sev.many} esperados por km em ${PAYLOAD.month_label}`;
+  const when = state.per === 2 ? `previsão de ${PAYLOAD.month_label}, × a média do corredor` : `${sev.many} em 36 meses`;
+  el.innerHTML =
+    `<button class="link" id="back">← Ranking</button>` +
+    `<h3>${esc(item.id)}</h3><div class="small">${f0.format(item.ext)} km com registro · ${where}</div>` +
+    `<p class="lede">${lede(item)}</p>` +
+    `<div class="row"><label>Comparar com <select id="cmp"><option value="">–</option>${others.map(it => `<option value="${esc(it.id)}"${state.cmp === it ? " selected" : ""}>${esc(it.id)}</option>`).join("")}</select></label></div>` +
+    statsTable(item, state.cmp) +
+    `<h2 style="margin-top:16px">Perfil ao longo do km · ${esc(unitText)}</h2>` +
+    `<p class="note" style="margin-bottom:4px">Área e linha: média móvel de 11 km. Traços finos: cada quilômetro (cortados no topo quando passam da escala). Tracejado: média da malha federal.</p>` +
+    profs.map((p, k) => `<div class="chart">${state.cmp ? `<div class="small">${esc(shown[k].id)}</div>` : ""}${chartSvg(shown[k], p, yMax, k)}</div>`).join("") +
+    `<p class="readout" id="readout"></p>` +
+    `<h2>Quando · ${esc(when)}</h2>` +
+    `<div class="matrices">${shown.map(matrixHtml).join("")}</div>` +
+    `<p class="note">Dia da semana × janela de 6 horas. A cor compara cada célula com a média das 28 células do próprio corredor: mostra <b>quando</b>, não quanto.</p>` +
+    `<p class="note">Taxas por quilômetro de rodovia, não por veículo: sem dado de tráfego, um corredor movimentado aparece acima de um corredor perigoso e vazio. Letalidade e participação de graves comparam acidentes entre si e dependem menos do volume de tráfego.</p>`;
+  document.getElementById("back").addEventListener("click", () => { state.sel = null; state.cmp = null; render(); fitTo(visibleCorridors()); });
+  document.getElementById("cmp").addEventListener("change", e => {
+    state.cmp = others.find(it => it.id === e.target.value) || null;
+    render();
+    fitTo(shown.concat(state.cmp ? [state.cmp] : []).flatMap(membersOf));
+  });
+  const readout = document.getElementById("readout");
+  el.querySelectorAll("svg[data-chart]").forEach((svg, k) => wireChart(svg, profs[k], readout));
+}
+
+function select(item, fit) {
+  state.sel = item; state.cmp = null;
+  render();
+  document.querySelector("aside").scrollTop = 0;
+  if (fit) fitTo(membersOf(item));
+}
+
+function render() {
+  syncRadios();
+  document.getElementById("title-period").textContent = `${SEVS[state.sev].many}, ${PERS[state.per].title}`;
+  renderRanking();
+  renderDetail();
+  paintMap();
+}
 render();
 </script>
 </body>

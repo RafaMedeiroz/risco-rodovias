@@ -144,29 +144,59 @@ def cmd_score(args: argparse.Namespace, settings: Settings) -> None:
     print(f"score: {n:,} células pontuadas para {ref_month:%Y-%m}")
 
 
+def cmd_corridors(args: argparse.Namespace, settings: Settings) -> None:
+    from pyspark.sql import functions as F
+
+    from risco_rodovias import corridors
+    from risco_rodovias.spark import get_spark, read_table, write_table
+
+    spark = get_spark()
+    accidents = read_table(spark, settings, "silver", "accidents")
+    scores = read_table(spark, settings, "gold", "risk_scores")
+    ref_month = scores.agg(F.min("date")).first()[0]
+
+    history = corridors.build_km_history(accidents, ref_month)
+    per_km = corridors.build_corridor_km(history, corridors.expected_by_segment(scores))
+    write_table(per_km.withColumn("ref_month", F.lit(ref_month)), settings, "gold", "corridor_km")
+    per_km = read_table(spark, settings, "gold", "corridor_km")
+    summary = corridors.build_corridors(per_km).withColumn("ref_month", F.lit(ref_month))
+    write_table(summary, settings, "gold", "corridors")
+    matrix = corridors.build_corridor_time_matrix(accidents, scores, ref_month)
+    write_table(
+        matrix.withColumn("ref_month", F.lit(ref_month)), settings, "gold", "corridor_time_matrix"
+    )
+
+    summary = read_table(spark, settings, "gold", "corridors")
+    by_level = {r["level"]: r["count"] for r in summary.groupBy("level").count().collect()}
+    patterns = summary.where("level = 'uf'").groupBy("pattern").count().collect()
+    print(
+        f"corridors: {by_level.get('uf', 0)} corredores (rodovia por UF) e "
+        f"{by_level.get('br', 0)} rodovias, {per_km.count():,} km, retrato de {ref_month:%Y-%m}"
+    )
+    print("corridors: " + ", ".join(f"{r['pattern']} {r['count']}" for r in sorted(patterns)))
+
+
 def cmd_map(args: argparse.Namespace, settings: Settings) -> None:
     from pathlib import Path
 
-    from pyspark.sql import functions as F
-
-    from risco_rodovias import gold, risk_map
+    from risco_rodovias import risk_map
     from risco_rodovias.spark import get_spark, read_table
 
     spark = get_spark()
-    scores = read_table(spark, settings, "gold", "risk_scores")
-    first, last = scores.agg(F.min("date"), F.max("date")).first()
-    table = risk_map.segment_risk(
-        scores,
-        gold.build_calendar(spark, first, last),
-        read_table(spark, settings, "gold", "segments"),
-        read_table(spark, settings, "gold", "segment_month_features"),
+    corridors = read_table(spark, settings, "gold", "corridors").toPandas()
+    ref_month = corridors["ref_month"].iloc[0]
+    payload = risk_map.build_payload(
+        read_table(spark, settings, "gold", "corridor_km").toPandas(),
+        corridors,
+        read_table(spark, settings, "gold", "corridor_time_matrix").toPandas(),
+        ref_month,
     )
-    out = Path(args.out or f"reports/mapa_risco_{first:%Y-%m}.html")
-    n = risk_map.write_map(table, first, out)
-    print(f"map: {n:,} trechos em {out}")
+    out = Path(args.out or f"reports/mapa_corredores_{ref_month:%Y-%m}.html")
+    n = risk_map.write_map(payload, out)
+    print(f"map: {n} corredores em {out} ({out.stat().st_size / 1e6:.1f} MB)")
 
 
-PIPELINE = ("ingest", "bronze", "silver", "gold", "train", "score", "map")
+PIPELINE = ("ingest", "bronze", "silver", "gold", "train", "score", "corridors", "map")
 
 
 def cmd_run(args: argparse.Namespace, settings: Settings) -> None:
@@ -191,6 +221,7 @@ COMMANDS = {
     "gold": cmd_gold,
     "train": cmd_train,
     "score": cmd_score,
+    "corridors": cmd_corridors,
 }
 
 
@@ -211,9 +242,12 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("gold", help="silver -> trechos, retratos mensais, calendário e células")
     train = sub.add_parser("train", help="treina, compara com os baselines e grava o modelo")
     train.add_argument("--no-mlflow", action="store_true", help="não registra a rodada no MLflow")
-    map_cmd = sub.add_parser("map", help="gold.risk_scores -> mapa em HTML")
-    map_cmd.add_argument("--out", help="caminho do HTML. Padrão: reports/mapa_risco_AAAA-MM.html")
     sub.add_parser("score", help="pontua o mês seguinte ao fim dos dados -> gold.risk_scores")
+    sub.add_parser("corridors", help="acidentes e previsão -> tabelas por corredor (rodovia)")
+    map_cmd = sub.add_parser("map", help="tabelas de corredor -> mapa em HTML")
+    map_cmd.add_argument(
+        "--out", help="caminho do HTML. Padrão: reports/mapa_corredores_AAAA-MM.html"
+    )
 
     args = parser.parse_args(argv)
     COMMANDS[args.command](args, Settings.from_env())

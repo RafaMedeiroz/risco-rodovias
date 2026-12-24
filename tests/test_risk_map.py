@@ -4,91 +4,139 @@ import datetime as dt
 import json
 import re
 
+import pandas as pd
 import pytest
 
-from risco_rodovias import gold, risk_map
+from risco_rodovias import corridors, risk_map
 
 D = dt.date
+REF = D(2026, 11, 1)
+
+
+def track(uf: str, br: int, counts: dict[int, int], lon0: float, place: str) -> pd.DataFrame:
+    """Corredor reto para leste, com ``counts`` acidentes graves por km conhecido."""
+    known = pd.DataFrame(
+        [
+            {
+                "uf": uf,
+                "br": br,
+                "km_segment": km,
+                "latitude": -16.0,
+                "longitude": lon0 + 0.009 * km,
+                "municipio": place,
+                **dict.fromkeys(corridors.COUNT_COLUMNS, 0),
+                **dict.fromkeys(corridors.EXPECTED_COLUMNS, 0.0),
+                "victims_36m": 2 * n,
+                "severe_36m": n,
+                "deaths_36m": n,
+                "expected_severe": n / 100,
+            }
+            for km, n in counts.items()
+        ]
+    )
+    return corridors.corridor_track(known)
 
 
 @pytest.fixture
-def inputs(spark):
-    # Novembro de 2026: dia 2 é segunda e feriado (Finados), dia 3 é terça comum,
-    # dia 7 é sábado.
-    scores = spark.createDataFrame(
+def tables():
+    per_km = pd.concat(
         [
-            ("SP-116-0010", D(2026, 11, 3), 3, 0.004, 0.0003),
-            ("SP-116-0010", D(2026, 11, 3), 0, 0.001, 0.0009),
-            ("SP-116-0010", D(2026, 11, 7), 3, 0.002, 0.0003),
-            ("SP-116-0010", D(2026, 11, 2), 3, 0.004, 0.0003),
-            ("SP-116-0011", D(2026, 11, 3), 3, 0.001, 0.0003),
-            ("SP-116-0099", D(2026, 11, 3), 3, 0.001, 0.0003),  # trecho sem coordenada
+            track("MG", 251, {0: 4, 1: 0, 3: 2, 60: 2, 61: 0}, -43.0, "SALINAS </script>"),
+            track("GO", 251, {5: 0, 6: 2}, -48.0, "CRISTALINA"),
+            track("BA", 251, {8: 0, 9: 2}, -40.0, "ILHÉUS"),
         ],
-        "segment_id string, date date, window int, risk double, risk_severe double",
+        ignore_index=True,
     )
-    segments = spark.createDataFrame(
+    rows = []
+    for level, keys in (("uf", ["uf", "br"]), ("br", ["br"])):
+        for _, group in per_km.groupby(keys):
+            ufs = sorted(group["uf"].unique())
+            uf = ufs[0] if level == "uf" else None
+            rows.append(
+                {
+                    "level": level,
+                    "corridor_id": corridors.corridor_id(251, uf),
+                    "uf": uf,
+                    "br": 251,
+                    "ufs": ",".join(ufs),
+                    **corridors.summarize_corridor(group, block_median_rate=0.1),
+                }
+            )
+    summary = pd.DataFrame(rows)
+    total = summary[summary["level"] == "uf"]
+    for name in corridors.RATE_COLUMNS:
+        mean = total[name].sum() / total["extent_km"].sum()
+        summary[f"{name}_rel"] = (summary[name] / summary["extent_km"]) / mean if mean else None
+    matrix = pd.DataFrame(
         [
-            ("SP-116-0010", -23.5, -46.6, "REGISTRO </script>"),
-            ("SP-116-0011", -23.6, -46.7, "CAJATI"),
-            ("SP-116-0099", None, None, "JUQUIÁ"),
+            ("uf", "BR-251/MG", 251, 1, 0, 3, 2, 1, 0.2, 0.1, 5),
+            ("uf", "BR-251/MG", 251, 7, 3, 9, 6, 4, 0.8, 0.4, 4),
         ],
-        "segment_id string, latitude double, longitude double, municipio string",
+        columns=["level", "corridor_id", "br", "dow", "window", *risk_map.MATRIX_COLUMNS, "n_days"],
     )
-    features = spark.createDataFrame(
-        [
-            ("SP-116-0010", D(2026, 10, 1), 99, 9, 9, 9, 9, 9),
-            ("SP-116-0010", D(2026, 11, 1), 7, 3, 1, 4, 2, 0),
-            ("SP-116-0011", D(2026, 11, 1), 0, 0, 0, 0, 0, 0),
-            ("SP-116-0099", D(2026, 11, 1), 1, 0, 0, 0, 0, 0),
-        ],
-        "segment_id string, ref_month date, hist_victims_12m long, hist_severe_36m long, "
-        "hist_deaths_36m long, hist_serious_injuries_36m long, hist_frontal_36m long, "
-        "hist_pedestrian_36m long",
-    )
-    calendar = gold.build_calendar(spark, D(2026, 11, 1), D(2026, 11, 30))
-    return scores, calendar, segments, features
+    return per_km, summary, matrix
 
 
-def test_segment_risk_is_relative_to_the_month_mean_by_day_type_and_window(inputs):
-    table = {r["segment_id"]: r for r in risk_map.segment_risk(*inputs).collect()}
-    mean = (0.004 + 0.001 + 0.002 + 0.004 + 0.001 + 0.001) / 6
+def test_payload_carries_each_corridor_as_a_line_with_its_profile(tables):
+    payload = risk_map.build_payload(*tables, REF)
 
-    assert set(table) == {"SP-116-0010", "SP-116-0011"}  # sem coordenada fica fora
-    km10 = table["SP-116-0010"]
-    assert km10["r3"] == pytest.approx(0.004 / mean)  # dia útil, 18h-24h
-    assert km10["r0"] == pytest.approx(0.001 / mean)  # dia útil, 00h-06h
-    # Sábado e feriado na segunda caem no mesmo grupo: média de 0,002 e 0,004.
-    assert km10["r7"] == pytest.approx(0.003 / mean)
-    assert km10["r1"] is None
-    assert km10["hist_victims_12m"] == 7  # do retrato mais recente
+    assert payload["month_label"] == "novembro de 2026"
+    assert payload["history_from"] == {"12m": "novembro de 2025", "36m": "novembro de 2023"}
+    assert payload["history_to"] == "outubro de 2026"
+    assert [c["id"] for c in payload["corridors"]] == ["BR-251/BA", "BR-251/GO", "BR-251/MG"]
 
-    # A camada de acidente grave é relativa à média dela mesma: o trecho pode
-    # ser o pior de madrugada numa camada e à noite na outra.
-    mean_severe = (0.0009 + 5 * 0.0003) / 6
-    assert km10["s0"] == pytest.approx(0.0009 / mean_severe)
-    assert km10["s3"] == pytest.approx(0.0003 / mean_severe)
-    assert km10["s0"] > km10["s3"] and km10["r0"] < km10["r3"]
-    assert (km10["hist_severe_36m"], km10["hist_deaths_36m"]) == (3, 1)
+    mg = payload["corridors"][2]
+    severe = risk_map.LAYERS.index("severe_36m")
+    # Dois trechos contínuos (km 0 a 3 e km 60 a 61), seis quilômetros no total.
+    assert mg["runs"] == [[0, 4], [60, 2]] and mg["ext"] == 6
+    assert mg["raw"][severe] == [4, 0, 0, 2, 2, 0]
+    assert mg["count"][severe] == 8.0 and mg["rate"][severe] == pytest.approx(8 / 6 * 100 / 3, 0.01)
+    # Cada parte da linha: índice do primeiro km e coordenadas em diferenças.
+    first, second = mg["parts"]
+    scale = payload["coord_scale"]
+    assert first[0] == 0 and len(first[1]) == 4 and second[0] == 4
+    assert first[1][0] / scale == pytest.approx(-43.0) and first[2][0] / scale == -16.0
+    assert sum(second[1]) / scale == pytest.approx(-43.0 + 0.009 * 61, abs=1e-4)
+    # O nome do lugar só é repetido quando muda.
+    assert mg["places"] == [[0, "Salinas </Script>"]]
+
+    # A média móvel vai em décimos de "× a média nacional": a média, ponderada
+    # pelos km, das contagens cruas é a própria média nacional.
+    national = payload["national"]["per_km"][severe]
+    assert national == pytest.approx(12 / 10)
+    assert mg["smooth"][severe][4] == round(10 * (2 / 2) / national)
+    assert payload["national"]["severe_share"] == 0.5
+    assert payload["national"]["lethality"] == 50.0
 
 
-def test_write_map_embeds_valid_data_that_cannot_break_out_of_the_script(inputs, tmp_path):
+def test_payload_orders_the_states_of_a_road_and_builds_the_time_matrix(tables):
+    payload = risk_map.build_payload(*tables, REF)
+
+    (road,) = payload["roads"]
+    # BR-251 é transversal: o km cresce de leste (BA) para oeste (GO).
+    assert [payload["corridors"][i]["uf"] for i in road["members"]] == ["BA", "MG", "GO"]
+    assert road["id"] == "BR-251" and road["ext"] == 10
+
+    mg = payload["corridors"][2]
+    victims, expected = mg["matrix"][0], mg["matrix"][3]
+    assert len(mg["matrix"]) == len(risk_map.MATRIX_COLUMNS) and len(victims) == 28
+    assert victims[0] == 3 and victims[27] == 9 and sum(victims) == 12
+    # A previsão vira média por dia: há 5 segundas e 4 domingos no mês.
+    assert expected[0] == pytest.approx(0.2 / 5) and expected[27] == pytest.approx(0.8 / 4)
+    assert payload["corridors"][0]["matrix"][0] == [0.0] * 28  # corredor sem célula
+
+
+def test_write_map_embeds_valid_data_that_cannot_break_out_of_the_script(tables, tmp_path):
     out = tmp_path / "reports" / "mapa.html"
-    n = risk_map.write_map(risk_map.segment_risk(*inputs), D(2026, 11, 1), out)
+    n = risk_map.write_map(risk_map.build_payload(*tables, REF), out)
     html = out.read_text("utf-8")
 
-    assert n == 2
+    assert n == 3
     assert "/*__DATA__*/" not in html
     # O "</script>" do nome do município não pode fechar a tag de script.
     assert html.count("</script>") == 2
     payload = json.loads(re.search(r"const PAYLOAD = (.*);\n", html).group(1))
-    assert payload["month_label"] == "novembro de 2026"
-    row = next(r for r in payload["rows"] if r[2] == "SP-116-0010")
-    assert row[:2] == [-46.6, -23.5]
-    assert row[3] == "Registro </Script>"
-    # Com vítima 12m; em 36m: graves, mortos, feridos graves, frontais, atropelamentos.
-    assert row[4:10] == [7, 3, 1, 4, 2, 0]
-    assert len(row) == 10 + 8 + 8  # histórico e as duas camadas
-    assert row[10 + 1] == 0.0 and row[18 + 1] == 0.0  # sem previsão vira 0
-    assert row[10 + 3] > row[10 + 0] and row[18 + 0] > row[18 + 3]
-    # O molde lê o risco a partir da mesma posição em que ele foi gravado.
-    assert payload["risk_start"] == 10
+    assert payload["corridors"][2]["places"][0][1] == "Salinas </Script>"
+    # O molde avisa que não há dado de tráfego e escapa o texto que vem dos dados.
+    assert "não por veículo que passa" in html
+    assert "const esc = " in html
