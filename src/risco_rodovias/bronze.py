@@ -147,8 +147,10 @@ def _conform(raw: DataFrame) -> DataFrame:
     return renamed.select(*contract, rescued.alias("_rescued_data"), "_source_file")
 
 
-def build_bronze(spark: SparkSession, landing_dir: Path, ingested_at: str) -> DataFrame:
-    """Une todos os anos da landing.
+def build_bronze(
+    spark: SparkSession, landing_dir: Path, ingested_at: str, years: list[int] | None = None
+) -> DataFrame:
+    """Une os anos da landing: todos, ou só os de ``years`` (carga incremental).
 
     Cada ano é lido separadamente porque o cabeçalho muda entre arquivos: ler
     tudo de uma vez faria o Spark aplicar o cabeçalho do primeiro aos demais.
@@ -156,6 +158,11 @@ def build_bronze(spark: SparkSession, landing_dir: Path, ingested_at: str) -> Da
     year_dirs = sorted(p for p in landing_dir.glob("year=*") if p.is_dir())
     if not year_dirs:
         raise FileNotFoundError(f"Landing vazia: {landing_dir}. Rode a ingestão antes.")
+    if years is not None:
+        wanted = {f"year={year}" for year in years}
+        year_dirs = [p for p in year_dirs if p.name in wanted]
+        if len(year_dirs) != len(wanted):
+            raise FileNotFoundError(f"Ano pedido não está na landing: {sorted(wanted)}")
 
     df = read_year(spark, year_dirs[0], ingested_at)
     for year_dir in year_dirs[1:]:

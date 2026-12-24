@@ -8,7 +8,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import DataFrame, Row, SparkSession
 
 from risco_rodovias.config import Settings
 
@@ -116,6 +116,18 @@ def get_spark(app_name: str = "risco-rodovias", *, delta: bool = True) -> SparkS
     return spark
 
 
+def one_row(df: DataFrame) -> Row:
+    """A linha de uma agregação. Erro claro, em vez de ``None``, se não vier nenhuma."""
+    row = df.first()
+    if row is None:
+        raise ValueError("A consulta não devolveu nenhuma linha.")
+    return row
+
+
+def table_exists(settings: Settings, layer: str, name: str) -> bool:
+    return (settings.table_path(layer, name) / "_delta_log").is_dir()
+
+
 def write_table(
     df: DataFrame,
     settings: Settings,
@@ -123,17 +135,43 @@ def write_table(
     name: str,
     *,
     partition_by: list[str] | None = None,
+    replace_where: str | None = None,
 ) -> None:
-    """Sobrescreve a tabela inteira.
+    """Grava uma tabela Delta, inteira ou só uma fatia.
 
-    O pipeline é de recomputação total: a fonte tem ~70 mil linhas por ano e o
-    arquivo do ano corrente é republicado todo mês com correções, então
-    reprocessar tudo é mais simples e mais correto do que um merge incremental.
+    Sem ``replace_where`` a tabela é sobrescrita por completo. Com ele, só as
+    linhas que casam com a condição são trocadas pelas de ``df``, em uma
+    transação: é a carga incremental (ver ``incremental.py``). O Delta recusa a
+    gravação se ``df`` trouxer linha fora da condição.
+
+    Tabela particionada é reorganizada pela coluna de partição antes de gravar,
+    para cada partição sair em um arquivo só. Sem isso cada tarefa do Spark
+    grava um pedaço de cada partição: eram 856 arquivos de 1 MB na tabela de
+    retratos mensais.
     """
-    writer = df.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
+    if partition_by:
+        df = df.repartition(*partition_by)
+    writer = df.write.format("delta").mode("overwrite")
+    if replace_where and table_exists(settings, layer, name):
+        writer = writer.option("replaceWhere", replace_where)
+    else:
+        writer = writer.option("overwriteSchema", "true")
     if partition_by:
         writer = writer.partitionBy(*partition_by)
     writer.save(str(settings.table_path(layer, name)))
+
+
+def compact_table(spark: SparkSession, settings: Settings, layer: str, name: str) -> int:
+    """Junta arquivos pequenos (``OPTIMIZE``) e devolve quantos foram removidos.
+
+    Cargas incrementais repetidas acumulam arquivos pequenos nas partições
+    recentes; a compactação os funde sem mudar o conteúdo da tabela.
+    """
+    from delta.tables import DeltaTable
+
+    table = DeltaTable.forPath(spark, str(settings.table_path(layer, name)))
+    metrics = one_row(table.optimize().executeCompaction())["metrics"]
+    return int(metrics["numFilesRemoved"])
 
 
 def read_table(spark: SparkSession, settings: Settings, layer: str, name: str) -> DataFrame:
