@@ -234,7 +234,16 @@ def cmd_report(args: argparse.Namespace, settings: Settings) -> None:
     report = json.loads((models / "report.json").read_text("utf-8"))
     tuning_path = models / "tuning.json"
     tuning = json.loads(tuning_path.read_text("utf-8")) if tuning_path.exists() else None
-    for path in summary.write_summary(report, Path(args.out), tuning):
+    written = summary.write_summary(report, Path(args.out), tuning)
+    # Uma página por mês conferido, com todas as versões de modelo arquivadas para ele.
+    by_month: dict[str, list[dict]] = {}
+    for path in sorted((models / "prospective").glob("*.json")):
+        result = json.loads(path.read_text("utf-8"))
+        by_month.setdefault(result["month"], []).append(result)
+    for results in by_month.values():
+        results.sort(key=lambda r: r["published_at"])
+        written += summary.write_prospective(results, Path(args.out))
+    for path in written:
         print(f"report: {path}")
 
 

@@ -55,3 +55,43 @@ def test_metrics_table_without_intervals_has_only_the_metric_columns(report):
     table = summary.metrics_table(result, "vitima", "holdout")
     assert "IC 95%" not in table
     assert table.splitlines()[0].count("|") == 7
+
+
+def test_prospective_page_puts_every_archived_model_next_to_the_baselines(tmp_path):
+    def metrics(top10: float) -> dict:
+        return {"avg_precision": 0.01, "capture_at_1": 0.2, "capture_at_5": 0.45,
+                "capture_at_10": top10, "calibration": 1.02}  # fmt: skip
+
+    def result(published: str, top10: float) -> dict:
+        ci = {"capture_at_10": [top10 - 0.02, top10 + 0.02]}
+        return {
+            "month": "2026-11",
+            "published_at": published,
+            "forecast_data_through": "2026-10-31",
+            "verified_with_data_through": "2026-11-30",
+            "partial_month": False,
+            "cells": 6307200,
+            "victim_accidents_outside_universe": 123,
+            "targets": {
+                "vitima": {
+                    "positives": 5000,
+                    "best_baseline": "historico_trecho_12m",
+                    "metrics": {"modelo": metrics(top10), "historico_trecho_12m": metrics(0.54)},
+                    "intervals": {
+                        "modelo": {**ci, "capture_at_10_vs_historico_trecho_12m": [0.03, 0.06]},
+                        "historico_trecho_12m": {"capture_at_10": [0.52, 0.56]},
+                    },
+                }
+            },
+        }
+
+    results = [result("2026-12-24 12:01:19", 0.58), result("2026-12-24 18:42:29", 0.59)]
+    page, numbers = summary.write_prospective(results, tmp_path)
+
+    text = page.read_text("utf-8")
+    assert page.name == "prospectivo_2026-11.md" and "6.307.200 células" in text
+    assert text.count("| Histórico do trecho, 12 meses |") == 1  # o baseline sai uma vez
+    assert "| **Modelo publicado em 2026-12-24 12:01 UTC** | 0,0100 | 20,0% | 45,0% | 58,0%" in text
+    assert "| **Modelo publicado em 2026-12-24 18:42 UTC** |" in text
+    assert "+3,0 a +6,0 pontos percentuais" in text and "resultado parcial" not in text
+    assert json.loads(numbers.read_text("utf-8")) == results

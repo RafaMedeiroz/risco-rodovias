@@ -144,5 +144,9 @@ def test_verification_scores_each_archived_model_against_what_happened(spark, la
     assert victims["best_baseline"] == "historico_trecho_janela_12m"
     assert victims["metrics"]["historico_trecho_janela_12m"]["capture_at_10"] > 0.5
     assert "capture_at_10" in victims["intervals"]["modelo"]
+    # Conferir de novo dá os mesmos números: a ordem das linhas é fixada antes do desempate.
+    again, _ = prospective.verify(spark, lake, n_boot=20)
+    for target, section in good["targets"].items():
+        assert again["targets"][target]["metrics"] == section["metrics"]
     saved = sorted(p.name for p in (lake.data_root / "models" / "prospective").iterdir())
     assert saved == ["2026-11__bom.json", "2026-11__ruim.json"]

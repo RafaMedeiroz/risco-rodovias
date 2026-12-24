@@ -41,6 +41,10 @@ def _num(value: float, digits: int) -> str:
     return f"{value:.{digits}f}".replace(".", ",")
 
 
+def _int(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
+
+
 def _points(value: float) -> str:
     """Diferença em pontos percentuais, com sinal."""
     return f"{100 * value:+.1f}".replace(".", ",")
@@ -266,3 +270,85 @@ def write_summary(
     numbers = out_dir / "resultados.json"
     numbers.write_text(json.dumps(slim, indent=2, ensure_ascii=False), "utf-8")
     return [readme, numbers, *written]
+
+
+def prospective_table(results: list[dict[str, Any]], target: str) -> str:
+    """Tabela em Markdown de um mês conferido: cada versão do modelo e os baselines."""
+    lines = [
+        "| | Precisão média | Top 1% | Top 5% | Top 10% | Calibração | Top 10%, IC 95% |",
+        "|---|---|---|---|---|---|---|",
+    ]
+
+    def row(label: str, m: dict[str, float], ci: dict[str, list[float]]) -> str:
+        low, high = ci["capture_at_10"]
+        cells = [
+            label,
+            _num(m["avg_precision"], 4),
+            _pct(m["capture_at_1"]),
+            _pct(m["capture_at_5"]),
+            _pct(m["capture_at_10"]),
+            _num(m["calibration"], 2),
+            f"{_pct(low)} a {_pct(high)}",
+        ]
+        return "| " + " | ".join(cells) + " |"
+
+    # Os baselines não dependem da versão do modelo: saem uma vez, da primeira.
+    first = results[0]["targets"][target]
+    for name, metrics in first["metrics"].items():
+        if name != "modelo":
+            lines.append(row(LABELS.get(name, name), metrics, first["intervals"][name]))
+    for result in results:
+        section = result["targets"][target]
+        label = f"**Modelo publicado em {result['published_at'][:16]} UTC**"
+        lines.append(row(label, section["metrics"]["modelo"], section["intervals"]["modelo"]))
+    return "\n".join(lines)
+
+
+def write_prospective(results: list[dict[str, Any]], out_dir: Path) -> list[Path]:
+    """Grava a página de um mês conferido (``prospectivo_AAAA-MM.md``) e os números em JSON."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    first = results[0]
+    month = first["month"]
+    partial = " **Mês incompleto: resultado parcial.**" if first["partial_month"] else ""
+    text = [
+        f"# Conferência prospectiva: {month}",
+        "",
+        "Gerado por `risco report` a partir de `risco verify`. A previsão foi publicada com "
+        f"dados até {first['forecast_data_through']} e conferida com dados até "
+        f"{first['verified_with_data_through']}.{partial} Nada no modelo foi ajustado depois "
+        "de ver este mês.",
+        "",
+        f"Grade inteira do mês, sem amostragem: {_int(first['cells'])} células. "
+        f"{_int(first['victim_accidents_outside_universe'])} acidentes com vítima aconteceram em "
+        "trechos sem histórico, que nenhuma previsão cobria, e não entram nas métricas. "
+        "Os baselines usam o retrato do mês recalculado com o arquivo novo, que traz alguns "
+        "registros tardios de meses anteriores; as previsões dos modelos são as arquivadas.",
+        "",
+    ]
+    for target in first["targets"]:
+        positives = first["targets"][target]["positives"]
+        text += [
+            f"## {TARGET_TITLES.get(target, target)}",
+            "",
+            f"{_int(positives)} células com o evento.",
+            "",
+            prospective_table(results, target),
+            "",
+        ]
+        for result in results:
+            section = result["targets"][target]
+            best = section["best_baseline"]
+            if best is None:
+                continue
+            low, high = section["intervals"]["modelo"][f"capture_at_10_vs_{best}"]
+            text += [
+                f"Modelo publicado em {result['published_at'][:16]} UTC contra o melhor baseline "
+                f"({LABELS.get(best, best)}), no top 10%: {_points(low)} a {_points(high)} "
+                "pontos percentuais (IC 95% da diferença, pareado).",
+                "",
+            ]
+    page = out_dir / f"prospectivo_{month}.md"
+    page.write_text("\n".join(text), "utf-8")
+    numbers = out_dir / f"prospectivo_{month}.json"
+    numbers.write_text(json.dumps(results, indent=2, ensure_ascii=False), "utf-8")
+    return [page, numbers]

@@ -112,6 +112,8 @@ def verification_frame(
         .join(happened, ["segment_id", "date", "window"], "left")
         .select(
             F.xxhash64("segment_id").alias("segment"),
+            "date",
+            "window",
             "risk",
             "risk_severe",
             F.coalesce("y", F.lit(0)).cast("int").alias("y"),
@@ -197,6 +199,10 @@ def verify(
         # Só conta como dado do mês o que chegou até onde os dados alcançam.
         seen = forecast.where(F.col("date") <= F.lit(data_through))
         table = verification_frame(seen, accidents, features, calendar).toPandas()
+        # Os baselines empatam em milhares de células e o desempate é por
+        # sorteio sobre a posição da linha. O Spark não garante a ordem, então
+        # a tabela é ordenada pela célula: conferir de novo dá o mesmo número.
+        table = table.sort_values(["segment", "date", "window"], kind="stable", ignore_index=True)
         weight = np.ones(len(table))
         result = {
             "month": f"{month:%Y-%m}",
