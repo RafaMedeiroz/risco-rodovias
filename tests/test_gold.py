@@ -96,6 +96,8 @@ def test_snapshot_only_sees_accidents_before_the_month(accidents):
     apr = snapshot(features, 10, D(2018, 4, 1))
     assert apr["hist_victims_12m"] == 2  # o de 2017-03 saiu da janela de 12 meses
     assert apr["hist_victims_36m"] == 3
+    # Taxa de todo o período: 3 acidentes nos 14 meses desde o início dos dados.
+    assert apr["hist_victims_all_rate"] == pytest.approx(3 / 14)
     assert apr["share_urban"] == 1.0 and apr["share_curve"] == 1.0
 
 
@@ -204,7 +206,6 @@ def test_calendar_marks_holidays_bridges_and_travel_eves():
 
 def test_cells_keep_every_positive_and_weights_rebuild_the_grid(spark, accidents):
     features = gold.build_segment_month_features(accidents).cache()
-    segments = gold.build_segments(accidents)
     calendar = gold.build_calendar(spark, D(2018, 1, 1), D(2018, 7, 31))
     config = gold.SplitConfig(
         valid_start=D(2018, 5, 1),
@@ -213,7 +214,7 @@ def test_cells_keep_every_positive_and_weights_rebuild_the_grid(spark, accidents
         train_keep_permille=200,
         eval_keep_permille=500,
     )
-    cells = gold.build_cells(accidents, features, segments, calendar, config).cache()
+    cells = gold.build_cells(accidents, features, calendar, config).cache()
     rows = cells.collect()
 
     # Cada célula aparece uma vez só.
@@ -248,6 +249,8 @@ def test_cells_keep_every_positive_and_weights_rebuild_the_grid(spark, accidents
     assert {r["split"] for r in rows} == {"train", "valid", "test"}
     assert all(r["date"] < D(2018, 5, 1) for r in rows if r["split"] == "train")
     assert set(gold.FEATURES) <= set(cells.columns)
+    # A coordenada do trecho enxerga boletins futuros: não é feature nem coluna.
+    assert not {"latitude", "longitude"} & set(cells.columns)
     # O perfil por tipo de acidente fica disponível, mas fora do modelo.
     assert set(gold.TYPE_PROFILE_FEATURES) <= set(cells.columns)
     assert not set(gold.TYPE_PROFILE_FEATURES) & set(gold.FEATURES)
@@ -261,11 +264,10 @@ def test_cells_keep_every_positive_and_weights_rebuild_the_grid(spark, accidents
 
 def test_sampling_is_deterministic(spark, accidents):
     features = gold.build_segment_month_features(accidents)
-    segments = gold.build_segments(accidents)
     calendar = gold.build_calendar(spark, D(2018, 1, 1), D(2018, 7, 31))
 
     def run():
-        cells = gold.build_cells(accidents, features, segments, calendar)
+        cells = gold.build_cells(accidents, features, calendar)
         return sorted((r["segment_id"], r["date"], r["window"]) for r in cells.collect())
 
     assert run() == run()

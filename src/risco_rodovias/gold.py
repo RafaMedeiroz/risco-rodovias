@@ -6,7 +6,7 @@ haver acidente com vítima?* A unidade de previsão é a **célula**
 
 Tabelas:
 
-``segments``                dimensão de trechos, com a coordenada para o mapa.
+``segments``                dimensão de trechos (descritiva: não alimenta o modelo).
 ``segment_month_features``  retrato do histórico de cada trecho no início de
                             cada mês.
 ``calendar``                o que se sabe de uma data com antecedência.
@@ -17,7 +17,9 @@ Duas regras valem para tudo aqui e são o que torna a avaliação honesta:
 1. **Nada do futuro.** O retrato do mês M só enxerga acidentes anteriores a M,
    e um trecho só entra no universo de M se já tinha acidente registrado antes
    de M. Sem isso o modelo "saberia" que um trecho novo vai ter acidente pelo
-   simples fato de ele existir na tabela.
+   simples fato de ele existir na tabela. Pelo mesmo motivo a coordenada do
+   trecho não é feature: ela é a mediana de todos os boletins do trecho,
+   inclusive os posteriores a M (ver ``SEGMENT_FEATURES``).
 2. **Só o que é conhecido antes.** Clima, fase do dia e causa vêm do boletim do
    acidente: só existem para células que tiveram acidente. Usá-los como
    feature seria entregar a resposta ao modelo, então ficam de fora.
@@ -46,6 +48,8 @@ from dataclasses import dataclass
 import pandas as pd
 from pyspark.sql import Column, DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
+
+from risco_rodovias.spark import one_row
 
 WINDOW_HOURS = 6
 N_WINDOWS = 24 // WINDOW_HOURS
@@ -89,6 +93,7 @@ HISTORY_FEATURES = (
     "hist_severe_same_window_36m",
     "months_since_last",
     "history_months",
+    "hist_victims_all_rate",
     "nbr2_victims_12m",
     "nbr5_victims_12m",
     "nbr5_severe_36m",
@@ -98,12 +103,17 @@ HISTORY_FEATURES = (
     "share_single_lane",
     "share_curve",
 )
-# Perfil do trecho por tipo de acidente. Está no retrato mensal e no mapa, mas
-# **fora do modelo**: somadas às features acima, estas colunas não mudaram a
-# captura nem a precisão média de nenhum dos dois alvos em 2024, 2025 e 2026
-# (diferenças de 0,1 ponto percentual, para cima e para baixo). Para repetir o
-# teste, basta somá-las a HISTORY_FEATURES e rodar ``risco train``: elas já
-# estão em ``cells``.
+# Perfil do trecho por tipo de acidente. Está no retrato mensal, mas **fora do
+# modelo**: somadas às features acima, estas colunas não mudaram a captura nem
+# a precisão média de nenhum dos dois alvos em 2024, 2025 e 2026 (diferenças
+# de 0,1 ponto percentual, para cima e para baixo). Para repetir o teste,
+# basta somá-las a HISTORY_FEATURES e rodar ``risco train``: elas já estão em
+# ``cells``.
+#
+# Essa decisão olhou as métricas de 2025 e de 2026. Por isso esses dois anos
+# não são mais "dados que o modelo nunca viu" no sentido estrito: nenhuma
+# linha deles entrou no treino, mas eles já serviram para escolher features.
+# O teste limpo é o prospectivo (``prospective.py``).
 TYPE_PROFILE_FEATURES = (
     "hist_frontal_36m",
     "hist_pedestrian_36m",
@@ -121,7 +131,11 @@ CALENDAR_FEATURES = (
     "is_long_weekend",
     "is_long_weekend_eve",
 )
-SEGMENT_FEATURES = ("uf", "br", "km_segment", "latitude", "longitude")
+# Latitude e longitude ficaram fora: a coordenada do trecho é a mediana de
+# todos os boletins, inclusive futuros, e tirá-la não muda o resultado (top
+# 10% de 59,2% para 59,1% em 2025; precisão média igual). A posição ao longo
+# da rodovia já está em ``uf``, ``br`` e ``km_segment``.
+SEGMENT_FEATURES = ("uf", "br", "km_segment")
 FEATURES = ("window", *CALENDAR_FEATURES, *HISTORY_FEATURES, *SEGMENT_FEATURES)
 CATEGORICAL_FEATURES = ("uf",)
 
@@ -160,11 +174,13 @@ def label_accidents(accidents: DataFrame) -> DataFrame:
 
 
 def build_segments(accidents: DataFrame) -> DataFrame:
-    """Um trecho por linha.
+    """Um trecho por linha, com tudo o que já se registrou nele.
 
-    A coordenada é a **mediana** dos acidentes do trecho: cerca de 6% dos
-    boletins trazem um ponto a mais de 5 km dos demais do mesmo km, e a média
-    seria arrastada por eles.
+    É uma dimensão descritiva, de todo o período: **não** entra no modelo nem
+    na tabela de modelagem, porque enxerga o futuro de qualquer mês de
+    referência. A coordenada é a **mediana** dos acidentes do trecho: cerca de
+    6% dos boletins trazem um ponto a mais de 5 km dos demais do mesmo km, e a
+    média seria arrastada por eles.
     """
     acc = label_accidents(accidents)
     return acc.groupBy("segment_id", "uf", "br", "km_segment").agg(
@@ -188,7 +204,7 @@ def build_segment_month_features(accidents: DataFrame) -> DataFrame:
     dados: é ele que alimenta a previsão para frente.
     """
     acc = label_accidents(accidents)
-    start_idx, end_idx = acc.agg(F.min("month_idx"), F.max("month_idx")).first()
+    start_idx, end_idx = one_row(acc.agg(F.min("month_idx"), F.max("month_idx")))
     first_ref_idx, last_ref_idx = start_idx + BURN_IN_MONTHS, end_idx + 1
 
     def count_if(cond: Column) -> Column:
@@ -309,6 +325,11 @@ def build_segment_month_features(accidents: DataFrame) -> DataFrame:
         *[f"hist_severe_w{w}_36m" for w in range(N_WINDOWS)],
         "months_since_last",
         "history_months",
+        # Acidentes com vítima por mês desde o início dos dados. As janelas de
+        # 12 e 36 meses não distinguem "um acidente em 2 anos de registro" de
+        # "um acidente em 9 anos"; esta taxa distingue, e tem o mesmo sentido
+        # em qualquer ano, ao contrário de ``history_months``, que só cresce.
+        (F.col("_prior_victims") / F.col("history_months")).alias("hist_victims_all_rate"),
         neighbours("hist_victims_12m", 2).alias("nbr2_victims_12m"),
         neighbours("hist_victims_12m", 5).alias("nbr5_victims_12m"),
         # Acidente grave é raro demais para 1 km sozinho dizer muito: os
@@ -425,9 +446,9 @@ def attach_features(cells: DataFrame, features: DataFrame, calendar: DataFrame) 
 def build_cells(
     accidents: DataFrame,
     features: DataFrame,
-    segments: DataFrame,
     calendar: DataFrame,
     config: SplitConfig | None = None,
+    since: dt.date | None = None,
 ) -> DataFrame:
     """Tabela de modelagem: todas as células com acidente mais uma amostra das demais.
 
@@ -441,10 +462,13 @@ def build_cells(
     exatamente as mesmas linhas. O hash fica na tabela (``sample_bucket``, de 0
     a 999): quem precisar de uma amostra menor filtra por ele e continua com
     um subconjunto exato da mesma amostra.
+
+    ``since`` limita a saída aos meses a partir dele: é a carga incremental,
+    que só regrava os meses cujos acidentes mudaram.
     """
     config = config or SplitConfig()
     acc = label_accidents(accidents).where("has_victims")
-    last_data_month = acc.agg(F.max(F.trunc("occurred_date", "month"))).first()[0]
+    last_data_month = one_row(acc.agg(F.max(F.trunc("occurred_date", "month"))))[0]
 
     positives = acc.groupBy("segment_id", F.col("occurred_date").alias("date"), "window").agg(
         F.count("*").alias("n_accidents"),
@@ -460,6 +484,8 @@ def build_cells(
     keys = features.where(F.col("ref_month") <= F.lit(last_data_month)).select(
         "segment_id", "ref_month"
     )
+    if since is not None:
+        keys = keys.where(F.col("ref_month") >= F.lit(since))
     cell = ["segment_id", "date", "window"]
 
     # Negativos: o filtro por hash roda antes de qualquer join, linha a linha,
@@ -497,16 +523,10 @@ def build_cells(
         .otherwise("train")
         .alias("split"),
     )
-    coords = segments.select("segment_id", "latitude", "longitude")
-    return attach_features(sampled, features, calendar).join(coords, "segment_id", "left")
+    return attach_features(sampled, features, calendar)
 
 
-def build_scoring_grid(
-    features: DataFrame, segments: DataFrame, calendar: DataFrame, ref_month: dt.date
-) -> DataFrame:
+def build_scoring_grid(features: DataFrame, calendar: DataFrame, ref_month: dt.date) -> DataFrame:
     """Grade completa de um mês, sem rótulo, para o modelo pontuar."""
     keys = features.where(F.col("ref_month") == F.lit(ref_month)).select("segment_id", "ref_month")
-    coords = segments.select("segment_id", "latitude", "longitude")
-    return attach_features(expand_cells(keys), features, calendar).join(
-        coords, "segment_id", "left"
-    )
+    return attach_features(expand_cells(keys), features, calendar)
