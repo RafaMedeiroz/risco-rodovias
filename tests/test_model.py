@@ -85,7 +85,8 @@ def test_baseline_tuning_picks_the_pseudo_count_with_lowest_validation_loss():
     )
     # Todos os trechos têm a mesma taxa real: o melhor é confiar no prior.
     tuned = model.baselines(model.VICTIMS, rates(true_rate))[1].tuned(valid)
-    assert tuned.pseudo == 3000
+    # A grade antiga parava em 3000; a nova deixa o prior pesar o quanto precisar.
+    assert tuned.pseudo > 3000
 
 
 def test_severe_baselines_use_their_own_history_or_rescale_the_victim_history():
@@ -107,7 +108,7 @@ def test_severe_baselines_use_their_own_history_or_rescale_the_victim_history():
     valid = df.assign(y=[1, 1], y_severe=[0, 1], weight=1.0)
     assert from_victims.tuned(valid, "y_severe").scale == pytest.approx(0.2)
     # O histórico separa os dois trechos: o melhor é confiar nele, não na média.
-    assert own.tuned(valid, "y_severe").pseudo == 30
+    assert own.tuned(valid, "y_severe").pseudo == model.PSEUDO_GRID[0]
 
 
 def test_prepare_features_keeps_order_and_fixed_state_categories():
@@ -164,3 +165,158 @@ def test_model_learns_a_planted_signal_and_scores_in_spark(spark):
         assert row.risk == pytest.approx(expected[row.segment_id], rel=1e-5)
         assert row.risk_severe == pytest.approx(expected_severe[row.segment_id], rel=1e-5)
     assert scored["risk_severe"].mean() < scored["risk"].mean()
+
+
+def test_model_never_uses_the_segment_coordinate():
+    # A coordenada do trecho é a mediana de todos os boletins, inclusive futuros.
+    assert not {"latitude", "longitude"} & set(gold.FEATURES)
+    assert set(model.NEIGHBOUR_FEATURES) < set(gold.FEATURES)
+    for name, features in model.ABLATIONS.items():
+        assert set(features) < set(gold.FEATURES), name
+    both = set(model.ABLATIONS["modelo_sem_tempo_nem_vizinhos"])
+    assert not both & (set(model.TIME_FEATURES) | set(model.NEIGHBOUR_FEATURES))
+
+
+def test_pseudo_count_grid_is_wide_enough_for_rare_events():
+    assert model.PSEUDO_GRID[0] == 10 and model.PSEUDO_GRID[-1] == 1_000_000
+    # Trechos com taxas parecidas entre si pedem muito "histórico imaginário":
+    # com taxa média de 0,5% e pouca dispersão, o ideal teórico é 4 mil células,
+    # acima do teto da grade antiga (3 mil) e longe das bordas da nova.
+    rng = np.random.default_rng(3)
+    n, exposure = 200_000, 1460.0
+    rate = rng.gamma(shape=20, scale=0.005 / 20, size=n)
+    valid = pd.DataFrame({"count": rng.poisson(rate * exposure), "weight": 1.0})
+    valid["y"] = (rng.random(n) < rate).astype(int)
+    baseline = model.RateBaseline("b", "count", lambda df: np.full(len(df), exposure), prior=0.005)
+
+    tuned = baseline.tuned(valid)
+
+    assert 3000 < tuned.pseudo < 30_000
+
+
+def test_calibrator_fixes_the_level_without_changing_the_order():
+    rng = np.random.default_rng(5)
+    n = 400_000
+    truth = np.clip(rng.lognormal(-5, 1, n), 0, 0.5)
+    w = np.ones(n)
+    # Modelo que ordena certo, mas superestima as células de menor risco em
+    # 80% e as demais em 5%: o erro não é uma inclinação.
+    distorted = np.where(truth < np.quantile(truth, 0.1), 1.8 * truth, 1.05 * truth)
+    y_fit = (rng.random(n) < truth).astype(int)
+    y_new = (rng.random(n) < truth).astype(int)
+
+    calibrator = model.Calibrator.fit(y_fit, distorted, w)
+    fixed = calibrator(distorted)
+
+    before = model.calibration_table(y_new, distorted, w).iloc[0]
+    after = model.calibration_table(y_new, fixed, w).iloc[0]
+    assert before["predicted_rate"] / before["observed_rate"] > 1.3
+    assert after["predicted_rate"] / after["observed_rate"] == pytest.approx(1.0, abs=0.15)
+    assert model.evaluate(y_new, fixed, w)["calibration"] == pytest.approx(1.0, abs=0.03)
+    # A ordem não muda, nem empata: as métricas de ranqueamento ficam idênticas.
+    order = np.argsort(distorted)
+    assert (np.diff(fixed[order]) >= 0).all()
+    assert len(np.unique(fixed)) > 0.999 * len(np.unique(distorted))
+    raw, new = model.evaluate(y_new, distorted, w), model.evaluate(y_new, fixed, w)
+    assert new["avg_precision"] == pytest.approx(raw["avg_precision"], rel=1e-6)
+    assert new["capture_at_10"] == pytest.approx(raw["capture_at_10"], abs=1e-6)
+    # No conjunto em que foi ajustado, o total previsto fecha com o observado.
+    assert model.evaluate(y_fit, fixed, w)["calibration"] == pytest.approx(1.0, abs=1e-6)
+
+    again = model.Calibrator.from_dict(calibrator.to_dict())
+    assert again == calibrator
+    # Sem ajuste, é a identidade.
+    assert model.Calibrator()(np.array([0.2, 0.001])) == pytest.approx([0.2, 0.001])
+
+
+def test_linear_model_finds_the_main_effect_but_not_the_interaction():
+    rng = np.random.default_rng(6)
+    n = 8_000
+    df = pd.DataFrame({name: rng.random(n) for name in gold.FEATURES})
+    df["uf"] = rng.choice(["SP", "MG", "BA"], size=n)
+    df["window"] = rng.integers(0, 4, size=n)
+    df["dow"] = rng.integers(1, 8, size=n)
+    df["month"] = rng.integers(1, 13, size=n)
+    df["share_severe"] = np.where(rng.random(n) < 0.2, np.nan, df["share_severe"])
+    df["y"] = (rng.random(n) < 0.02 + 0.3 * df["hist_victims_12m"] * (df["window"] == 3)).astype(
+        int
+    )
+    df["weight"] = 1.0
+    train, valid = df.iloc[:6_000], df.iloc[6_000:]
+    y, w = valid["y"].to_numpy(), valid["weight"].to_numpy()
+
+    linear = model.evaluate(y, model.predict_linear(model.fit_linear(train), valid), w)
+    trees = model.evaluate(y, model.predict(model.fit(train, valid), valid), w)
+
+    assert linear["skill"] > 0.02  # a janela da noite sozinha já diz algo
+    assert trees["skill"] > linear["skill"]  # a interação com o histórico, só as árvores
+
+
+def test_bootstrap_resamples_segments_and_pairs_the_comparison():
+    rng = np.random.default_rng(8)
+    n_segments, per_segment = 400, 50
+    segment = np.repeat(np.arange(n_segments), per_segment)
+    risk = np.repeat(rng.lognormal(-3, 1, n_segments), per_segment)
+    y = (rng.random(len(risk)) < np.clip(risk, 0, 1)).astype(int)
+    w = np.ones(len(y))
+    predictions = {"bom": risk, "ruido": rng.random(len(risk))}
+
+    by_segment = model.bootstrap_intervals(y, w, segment, predictions, "ruido", n_boot=100)
+    by_cell = model.bootstrap_intervals(y, w, np.arange(len(y)), predictions, "ruido", n_boot=100)
+
+    point = model.evaluate(y, risk, w)
+    for metric in ("avg_precision", "capture_at_10"):
+        low, high = by_segment["bom"][metric]
+        assert low < point[metric] < high
+    # O ganho sobre o ruído é distinguível: o intervalo da diferença não cruza o zero.
+    assert by_segment["bom"]["capture_at_10_vs_ruido"][0] > 0
+    assert "capture_at_10_vs_ruido" not in by_segment["ruido"]
+
+    # As células de um trecho andam juntas: sortear células soltas estreita o intervalo.
+    def width(ci):
+        return ci["bom"]["capture_at_10"][1] - ci["bom"]["capture_at_10"][0]
+
+    assert width(by_segment) > 1.5 * width(by_cell)
+    # Mesma semente, mesmo intervalo.
+    assert by_segment == model.bootstrap_intervals(y, w, segment, predictions, "ruido", n_boot=100)
+
+
+def test_hyperparameter_search_starts_from_the_current_setting_and_ranks_by_validation():
+    candidates = model.sample_candidates(4)
+    assert candidates[0] == {name: model.LGBM_PARAMS[name] for name in model.SEARCH_SPACE}
+    assert candidates == model.sample_candidates(4) and len(candidates) == 4
+    assert all(c[name] in values for c in candidates for name, values in model.SEARCH_SPACE.items())
+
+    rng = np.random.default_rng(9)
+    n = 3_000
+    df = pd.DataFrame({name: rng.random(n) for name in gold.FEATURES})
+    df["uf"] = "SP"
+    df["y"] = (rng.random(n) < 0.05 + 0.4 * df["hist_victims_36m"]).astype(int)
+    df["weight"] = 1.0
+    results = model.search(df.iloc[:2_000], df.iloc[2_000:], "y", candidates[:2])
+
+    assert [r["valid_log_loss"] for r in results] == sorted(r["valid_log_loss"] for r in results)
+    assert {tuple(r["params"].items()) for r in results} == {
+        tuple(c.items()) for c in candidates[:2]
+    }
+    assert all(r["best_iteration"] >= 1 for r in results)
+
+
+def test_spark_scoring_applies_the_calibrator(spark):
+    rng = np.random.default_rng(4)
+    n = 3_000
+    df = pd.DataFrame({name: rng.random(n) for name in gold.FEATURES})
+    df["uf"] = "SP"
+    df["y"] = (rng.random(n) < 0.05 + 0.4 * df["hist_victims_36m"]).astype(int)
+    df["weight"] = 1.0
+    booster = model.fit(df.iloc[:2_000], df.iloc[2_000:])
+    grid = df.tail(20).assign(
+        segment_id=[f"SP-116-{i:04d}" for i in range(20)], date=pd.Timestamp("2026-11-01").date()
+    )
+    half = model.Calibrator(predicted=(0.0,), observed=(float(np.log(0.5)),))  # chance / 2
+
+    scored = model.score(spark.createDataFrame(grid), {"risk": booster}, {"risk": half}).toPandas()
+
+    expected = dict(zip(grid["segment_id"], half(model.predict(booster, grid)), strict=True))
+    for row in scored.itertuples():
+        assert row.risk == pytest.approx(expected[row.segment_id], rel=1e-5)
