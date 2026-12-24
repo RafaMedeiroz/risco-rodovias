@@ -65,6 +65,13 @@ def get_spark(app_name: str = "risco-rodovias", *, delta: bool = True) -> SparkS
     if active is not None:
         return active
 
+    # Os workers Python precisam do mesmo interpretador do driver (LightGBM,
+    # pandas). Quem decide isso no PySpark é esta variável de ambiente, lida
+    # quando o contexto é criado; ``spark.pyspark.python`` só vale no
+    # spark-submit. Sem ela o worker usa o ``python3`` do PATH, que pode ser
+    # outro quando o comando não roda por ``uv run``.
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+
     builder = (
         # O segundo número é quantas vezes uma tarefa pode falhar antes de o
         # job ser abortado. O padrão do modo local é 1 (nenhuma nova tentativa),
@@ -73,11 +80,13 @@ def get_spark(app_name: str = "risco-rodovias", *, delta: bool = True) -> SparkS
         SparkSession.builder.master(os.getenv("SPARK_MASTER", "local[*,3]"))
         .appName(app_name)
         .config("spark.sql.session.timeZone", "UTC")
+        # Mesmo modo do Databricks: conversão inválida é erro, não nulo. Os
+        # testes usam esta mesma função, então pipeline e testes rodam iguais.
+        .config("spark.sql.ansi.enabled", "true")
         .config("spark.sql.shuffle.partitions", os.getenv("RISCO_SHUFFLE_PARTITIONS", "8"))
         .config("spark.driver.memory", os.getenv("RISCO_DRIVER_MEMORY", "6g"))
         .config("spark.ui.showConsoleProgress", "false")
-        # Os workers Python precisam do mesmo ambiente do driver (LightGBM, pandas).
-        .config("spark.pyspark.python", sys.executable)
+        .config("spark.ui.enabled", os.getenv("RISCO_SPARK_UI", "true"))
         .config("spark.sql.execution.arrow.pyspark.enabled", "true")
         # O treino traz a tabela de modelagem para o pandas; local não há por
         # que limitar o resultado abaixo da memória do driver.

@@ -65,16 +65,21 @@ def write_csv(
 
 
 @pytest.fixture(scope="session")
-def spark() -> SparkSession:
-    session = (
-        SparkSession.builder.master("local[2]")
-        .appName("risco-rodovias-tests")
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.sql.shuffle.partitions", "2")
-        .config("spark.ui.enabled", "false")
-        # Mesmo modo do Databricks: conversão inválida é erro, não nulo.
-        .config("spark.sql.ansi.enabled", "true")
-        .getOrCreate()
-    )
+def spark(tmp_path_factory) -> SparkSession:
+    """A sessão dos testes é a do pipeline (``get_spark``), só que menor.
+
+    Mesmo modo ANSI, mesmo fuso, Delta ligado e o mesmo interpretador nos
+    workers Python, esteja ou não o ``.venv/bin`` no PATH.
+    """
+    from risco_rodovias.spark import get_spark
+
+    patch = pytest.MonkeyPatch()
+    patch.setenv("SPARK_MASTER", "local[2,3]")
+    patch.setenv("RISCO_SHUFFLE_PARTITIONS", "2")
+    patch.setenv("RISCO_DRIVER_MEMORY", "1g")
+    patch.setenv("RISCO_SPARK_UI", "false")
+    patch.setenv("RISCO_DATA_ROOT", str(tmp_path_factory.mktemp("spark")))
+    session = get_spark("risco-rodovias-tests")
+    patch.undo()
     yield session
     session.stop()
