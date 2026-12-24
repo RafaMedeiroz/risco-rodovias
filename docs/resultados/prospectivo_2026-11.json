@@ -1,0 +1,698 @@
+[
+  {
+    "month": "2026-11",
+    "model_version": "2026-12-24T12:01:19+00:00",
+    "published_at": "2026-12-24 12:01:19",
+    "forecast_data_through": "2026-10-31",
+    "verified_with_data_through": "2026-11-30",
+    "partial_month": false,
+    "cells": 6307200,
+    "victim_accidents_outside_universe": 87,
+    "targets": {
+      "vitima": {
+        "positives": 5048,
+        "metrics": {
+          "modelo": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.011094051421294307,
+            "log_loss": 0.0056125501679009145,
+            "skill": 0.13745050674590586,
+            "calibration": 1.0482960426517445,
+            "capture_at_1": 0.2121632329635499,
+            "capture_at_5": 0.4708795562599049,
+            "capture_at_10": 0.5990491283676703
+          },
+          "historico_trecho_12m": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.008175827021124397,
+            "log_loss": 0.005805786184915239,
+            "skill": 0.10775355552622867,
+            "calibration": 1.0357780931448257,
+            "capture_at_1": 0.19156101426307448,
+            "capture_at_5": 0.4334389857369255,
+            "capture_at_10": 0.5568541996830428
+          },
+          "historico_trecho_janela_12m": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.007267248675545169,
+            "log_loss": 0.005933151463083091,
+            "skill": 0.08817976948327289,
+            "calibration": 1.0458910102542842,
+            "capture_at_1": 0.19195721077654518,
+            "capture_at_5": 0.39797939778129954,
+            "capture_at_10": 0.4805863708399366
+          },
+          "historico_trecho_janela_36m": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.008882141722381713,
+            "log_loss": 0.0058014153119039374,
+            "skill": 0.10842528124594475,
+            "calibration": 1.0265719938002447,
+            "capture_at_1": 0.20225832012678288,
+            "capture_at_5": 0.43561806656101426,
+            "capture_at_10": 0.5469492868462758
+          }
+        },
+        "best_baseline": "historico_trecho_12m",
+        "intervals": {
+          "modelo": {
+            "avg_precision": [
+              0.009835337049471862,
+              0.012686225789355675
+            ],
+            "capture_at_1": [
+              0.20011953152928716,
+              0.22483130632798454
+            ],
+            "capture_at_5": [
+              0.4534794058696733,
+              0.4846617334648109
+            ],
+            "capture_at_10": [
+              0.584279975563653,
+              0.6129476972779457
+            ],
+            "avg_precision_vs_historico_trecho_12m": [
+              0.0017159756707689352,
+              0.0034652284703273273
+            ],
+            "capture_at_1_vs_historico_trecho_12m": [
+              0.013036622469574929,
+              0.026958599532515122
+            ],
+            "capture_at_5_vs_historico_trecho_12m": [
+              0.030040678726294474,
+              0.04760055386424631
+            ],
+            "capture_at_10_vs_historico_trecho_12m": [
+              0.03421303964623826,
+              0.05257302954280472
+            ]
+          },
+          "historico_trecho_12m": {
+            "avg_precision": [
+              0.007828050737599164,
+              0.009528385249635337
+            ],
+            "capture_at_1": [
+              0.1786148508566719,
+              0.20235896501252454
+            ],
+            "capture_at_5": [
+              0.41670502193670844,
+              0.4465211318321256
+            ],
+            "capture_at_10": [
+              0.5406074447555391,
+              0.5698818689038737
+            ]
+          },
+          "historico_trecho_janela_12m": {
+            "avg_precision": [
+              0.007165966101693463,
+              0.009212777507481304
+            ],
+            "capture_at_1": [
+              0.17957317996655667,
+              0.2044372856685686
+            ],
+            "capture_at_5": [
+              0.3789421553090333,
+              0.41451952534379194
+            ],
+            "capture_at_10": [
+              0.46342383609222404,
+              0.49543362428206983
+            ],
+            "avg_precision_vs_historico_trecho_12m": [
+              -0.0010609117861544563,
+              -1.563337720074891e-05
+            ],
+            "capture_at_1_vs_historico_trecho_12m": [
+              -0.00867791459578192,
+              0.0073985199073227466
+            ],
+            "capture_at_5_vs_historico_trecho_12m": [
+              -0.04647617411172518,
+              -0.023576592011772944
+            ],
+            "capture_at_10_vs_historico_trecho_12m": [
+              -0.08727380854260185,
+              -0.065801683144478
+            ]
+          },
+          "historico_trecho_janela_36m": {
+            "avg_precision": [
+              0.00835679133568708,
+              0.010584217625970685
+            ],
+            "capture_at_1": [
+              0.18725265045069273,
+              0.2121099024135751
+            ],
+            "capture_at_5": [
+              0.4192971094942533,
+              0.4520293476826743
+            ],
+            "capture_at_10": [
+              0.530833504087105,
+              0.562732460670289
+            ],
+            "avg_precision_vs_historico_trecho_12m": [
+              0.0001792130648488832,
+              0.00136397951650931
+            ],
+            "capture_at_1_vs_historico_trecho_12m": [
+              0.000990905586632242,
+              0.01837662407905639
+            ],
+            "capture_at_5_vs_historico_trecho_12m": [
+              -0.00827650026836903,
+              0.012625691302161906
+            ],
+            "capture_at_10_vs_historico_trecho_12m": [
+              -0.01860926803153692,
+              0.00038880509990711745
+            ]
+          }
+        }
+      },
+      "grave": {
+        "positives": 1610,
+        "metrics": {
+          "modelo": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0023219986620558286,
+            "log_loss": 0.002153841185537253,
+            "skill": 0.09008641455505617,
+            "calibration": 1.0860500227177992,
+            "capture_at_1": 0.1565217391304348,
+            "capture_at_5": 0.38571428571428573,
+            "capture_at_10": 0.5105590062111801
+          },
+          "historico_grave_trecho_36m": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0015576906146215397,
+            "log_loss": 0.0022143870243708217,
+            "skill": 0.06450816780838065,
+            "calibration": 1.0669450861771785,
+            "capture_at_1": 0.13975155279503104,
+            "capture_at_5": 0.3347826086956522,
+            "capture_at_10": 0.46024844720496894
+          },
+          "historico_grave_trecho_janela_36m": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0012178474527964284,
+            "log_loss": 0.002255656943499839,
+            "skill": 0.04707324255118717,
+            "calibration": 1.086727390144682,
+            "capture_at_1": 0.12422360248447205,
+            "capture_at_5": 0.2906832298136646,
+            "capture_at_10": 0.3869565217391304
+          },
+          "historico_vitima_trecho_janela_36m": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0015500910479791603,
+            "log_loss": 0.002208825818741145,
+            "skill": 0.06685755948492322,
+            "calibration": 1.0595717502746493,
+            "capture_at_1": 0.1422360248447205,
+            "capture_at_5": 0.34596273291925467,
+            "capture_at_10": 0.47080745341614905
+          }
+        },
+        "best_baseline": "historico_vitima_trecho_janela_36m",
+        "intervals": {
+          "modelo": {
+            "avg_precision": [
+              0.002004092774387581,
+              0.002951468377465604
+            ],
+            "capture_at_1": [
+              0.13896834260824603,
+              0.174000223914017
+            ],
+            "capture_at_5": [
+              0.3604838443168898,
+              0.40872489622225827
+            ],
+            "capture_at_10": [
+              0.48503314202387493,
+              0.5395699308942625
+            ],
+            "avg_precision_vs_historico_vitima_trecho_janela_36m": [
+              0.00011683710253072125,
+              0.0010957958386823231
+            ],
+            "capture_at_1_vs_historico_vitima_trecho_janela_36m": [
+              0.0030835407293960033,
+              0.024582632071346724
+            ],
+            "capture_at_5_vs_historico_vitima_trecho_janela_36m": [
+              0.020835871833221376,
+              0.05553360667384465
+            ],
+            "capture_at_10_vs_historico_vitima_trecho_janela_36m": [
+              0.025211656871663518,
+              0.058940045017393104
+            ]
+          },
+          "historico_grave_trecho_36m": {
+            "avg_precision": [
+              0.0014750057288379075,
+              0.001983147506814712
+            ],
+            "capture_at_1": [
+              0.12181632136986102,
+              0.15661078780120577
+            ],
+            "capture_at_5": [
+              0.31365880640186966,
+              0.36028255985787866
+            ],
+            "capture_at_10": [
+              0.43474851814995885,
+              0.4890807792325774
+            ],
+            "avg_precision_vs_historico_vitima_trecho_janela_36m": [
+              -0.0005354677157967607,
+              9.590434880505863e-05
+            ],
+            "capture_at_1_vs_historico_vitima_trecho_janela_36m": [
+              -0.018395377732715348,
+              0.012362921580798679
+            ],
+            "capture_at_5_vs_historico_vitima_trecho_janela_36m": [
+              -0.03081912650117517,
+              0.008084443309340198
+            ],
+            "capture_at_10_vs_historico_vitima_trecho_janela_36m": [
+              -0.030241307477220668,
+              0.008379518138317166
+            ]
+          },
+          "historico_grave_trecho_janela_36m": {
+            "avg_precision": [
+              0.0011990457981272016,
+              0.0017033455595268292
+            ],
+            "capture_at_1": [
+              0.11056176320595956,
+              0.13840802270840374
+            ],
+            "capture_at_5": [
+              0.26872866300384457,
+              0.3163429534904091
+            ],
+            "capture_at_10": [
+              0.3613172290461185,
+              0.4147415855147351
+            ],
+            "avg_precision_vs_historico_vitima_trecho_janela_36m": [
+              -0.0008321083386488933,
+              -0.00016825630657198542
+            ],
+            "capture_at_1_vs_historico_vitima_trecho_janela_36m": [
+              -0.03143486610340442,
+              -0.004972560761106629
+            ],
+            "capture_at_5_vs_historico_vitima_trecho_janela_36m": [
+              -0.07087806614760356,
+              -0.036605311537080076
+            ],
+            "capture_at_10_vs_historico_vitima_trecho_janela_36m": [
+              -0.10711520105510756,
+              -0.059956222701583496
+            ]
+          },
+          "historico_vitima_trecho_janela_36m": {
+            "avg_precision": [
+              0.0015311650301740442,
+              0.0023315088654068156
+            ],
+            "capture_at_1": [
+              0.1253820720468284,
+              0.15974591604631927
+            ],
+            "capture_at_5": [
+              0.3217525103998037,
+              0.3732649515593441
+            ],
+            "capture_at_10": [
+              0.44685499202243384,
+              0.498448794804426
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "month": "2026-11",
+    "model_version": "2026-12-24T18:14:44+00:00",
+    "published_at": "2026-12-24 18:42:29",
+    "forecast_data_through": "2026-10-31",
+    "verified_with_data_through": "2026-11-30",
+    "partial_month": false,
+    "cells": 6307200,
+    "victim_accidents_outside_universe": 87,
+    "targets": {
+      "vitima": {
+        "positives": 5048,
+        "metrics": {
+          "modelo": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.01114219366608145,
+            "log_loss": 0.005607018541975112,
+            "skill": 0.13830061961731677,
+            "calibration": 1.0256190436333785,
+            "capture_at_1": 0.21454041204437402,
+            "capture_at_5": 0.4675118858954041,
+            "capture_at_10": 0.6014263074484945
+          },
+          "historico_trecho_12m": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.008175827021124397,
+            "log_loss": 0.005805786184915239,
+            "skill": 0.10775355552622867,
+            "calibration": 1.0357780931448257,
+            "capture_at_1": 0.19156101426307448,
+            "capture_at_5": 0.4334389857369255,
+            "capture_at_10": 0.5568541996830428
+          },
+          "historico_trecho_janela_12m": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.007267248675545169,
+            "log_loss": 0.005933151463083091,
+            "skill": 0.08817976948327289,
+            "calibration": 1.0458910102542842,
+            "capture_at_1": 0.19195721077654518,
+            "capture_at_5": 0.39797939778129954,
+            "capture_at_10": 0.4805863708399366
+          },
+          "historico_trecho_janela_36m": {
+            "base_rate": 0.0008003551496702182,
+            "avg_precision": 0.008882141722381713,
+            "log_loss": 0.0058014153119039374,
+            "skill": 0.10842528124594475,
+            "calibration": 1.0265719938002447,
+            "capture_at_1": 0.20225832012678288,
+            "capture_at_5": 0.43561806656101426,
+            "capture_at_10": 0.5469492868462758
+          }
+        },
+        "best_baseline": "historico_trecho_12m",
+        "intervals": {
+          "modelo": {
+            "avg_precision": [
+              0.00990171278857191,
+              0.012668782224219115
+            ],
+            "capture_at_1": [
+              0.20088066731946505,
+              0.22496241815885137
+            ],
+            "capture_at_5": [
+              0.4506065125409541,
+              0.48025152438682267
+            ],
+            "capture_at_10": [
+              0.5846690007387016,
+              0.6155475960345838
+            ],
+            "avg_precision_vs_historico_trecho_12m": [
+              0.0017871521705024318,
+              0.003402583534846509
+            ],
+            "capture_at_1_vs_historico_trecho_12m": [
+              0.014826079798870413,
+              0.027499725682302495
+            ],
+            "capture_at_5_vs_historico_trecho_12m": [
+              0.026599570704044624,
+              0.04233243786953215
+            ],
+            "capture_at_10_vs_historico_trecho_12m": [
+              0.035462208898606275,
+              0.05430060216126581
+            ]
+          },
+          "historico_trecho_12m": {
+            "avg_precision": [
+              0.007828050737599164,
+              0.009528385249635337
+            ],
+            "capture_at_1": [
+              0.1786148508566719,
+              0.20235896501252454
+            ],
+            "capture_at_5": [
+              0.41670502193670844,
+              0.4465211318321256
+            ],
+            "capture_at_10": [
+              0.5406074447555391,
+              0.5698818689038737
+            ]
+          },
+          "historico_trecho_janela_12m": {
+            "avg_precision": [
+              0.007165966101693463,
+              0.009212777507481304
+            ],
+            "capture_at_1": [
+              0.17957317996655667,
+              0.2044372856685686
+            ],
+            "capture_at_5": [
+              0.3789421553090333,
+              0.41451952534379194
+            ],
+            "capture_at_10": [
+              0.46342383609222404,
+              0.49543362428206983
+            ],
+            "avg_precision_vs_historico_trecho_12m": [
+              -0.0010609117861544563,
+              -1.563337720074891e-05
+            ],
+            "capture_at_1_vs_historico_trecho_12m": [
+              -0.00867791459578192,
+              0.0073985199073227466
+            ],
+            "capture_at_5_vs_historico_trecho_12m": [
+              -0.04647617411172518,
+              -0.023576592011772944
+            ],
+            "capture_at_10_vs_historico_trecho_12m": [
+              -0.08727380854260185,
+              -0.065801683144478
+            ]
+          },
+          "historico_trecho_janela_36m": {
+            "avg_precision": [
+              0.00835679133568708,
+              0.010584217625970685
+            ],
+            "capture_at_1": [
+              0.18725265045069273,
+              0.2121099024135751
+            ],
+            "capture_at_5": [
+              0.4192971094942533,
+              0.4520293476826743
+            ],
+            "capture_at_10": [
+              0.530833504087105,
+              0.562732460670289
+            ],
+            "avg_precision_vs_historico_trecho_12m": [
+              0.0001792130648488832,
+              0.00136397951650931
+            ],
+            "capture_at_1_vs_historico_trecho_12m": [
+              0.000990905586632242,
+              0.01837662407905639
+            ],
+            "capture_at_5_vs_historico_trecho_12m": [
+              -0.00827650026836903,
+              0.012625691302161906
+            ],
+            "capture_at_10_vs_historico_trecho_12m": [
+              -0.01860926803153692,
+              0.00038880509990711745
+            ]
+          }
+        }
+      },
+      "grave": {
+        "positives": 1610,
+        "metrics": {
+          "modelo": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0021691260282192706,
+            "log_loss": 0.002152975649196386,
+            "skill": 0.09045206977631381,
+            "calibration": 1.0881007541754013,
+            "capture_at_1": 0.15590062111801242,
+            "capture_at_5": 0.3801242236024845,
+            "capture_at_10": 0.5173913043478261
+          },
+          "historico_grave_trecho_36m": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0015576906146215397,
+            "log_loss": 0.0022143870243708217,
+            "skill": 0.06450816780838065,
+            "calibration": 1.0669450861771785,
+            "capture_at_1": 0.13975155279503104,
+            "capture_at_5": 0.3347826086956522,
+            "capture_at_10": 0.46024844720496894
+          },
+          "historico_grave_trecho_janela_36m": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0012178474527964284,
+            "log_loss": 0.002255656943499839,
+            "skill": 0.04707324255118717,
+            "calibration": 1.086727390144682,
+            "capture_at_1": 0.12422360248447205,
+            "capture_at_5": 0.2906832298136646,
+            "capture_at_10": 0.3869565217391304
+          },
+          "historico_vitima_trecho_janela_36m": {
+            "base_rate": 0.00025526382546930493,
+            "avg_precision": 0.0015500910479791603,
+            "log_loss": 0.002208825818741145,
+            "skill": 0.06685755948492322,
+            "calibration": 1.0595717502746493,
+            "capture_at_1": 0.1422360248447205,
+            "capture_at_5": 0.34596273291925467,
+            "capture_at_10": 0.47080745341614905
+          }
+        },
+        "best_baseline": "historico_vitima_trecho_janela_36m",
+        "intervals": {
+          "modelo": {
+            "avg_precision": [
+              0.0019301620249252227,
+              0.0025318845479886435
+            ],
+            "capture_at_1": [
+              0.13762523655282288,
+              0.1768613330261153
+            ],
+            "capture_at_5": [
+              0.3531232511579735,
+              0.40417405786564475
+            ],
+            "capture_at_10": [
+              0.4883706627763952,
+              0.5458370258773484
+            ],
+            "avg_precision_vs_historico_vitima_trecho_janela_36m": [
+              -5.11419290446049e-05,
+              0.000631667035532511
+            ],
+            "capture_at_1_vs_historico_vitima_trecho_janela_36m": [
+              0.0030047640379878694,
+              0.026568430843342393
+            ],
+            "capture_at_5_vs_historico_vitima_trecho_janela_36m": [
+              0.016084970360093348,
+              0.04792575866503308
+            ],
+            "capture_at_10_vs_historico_vitima_trecho_janela_36m": [
+              0.026987910277105197,
+              0.06569359184230271
+            ]
+          },
+          "historico_grave_trecho_36m": {
+            "avg_precision": [
+              0.0014750057288379075,
+              0.001983147506814712
+            ],
+            "capture_at_1": [
+              0.12181632136986102,
+              0.15661078780120577
+            ],
+            "capture_at_5": [
+              0.31365880640186966,
+              0.36028255985787866
+            ],
+            "capture_at_10": [
+              0.43474851814995885,
+              0.4890807792325774
+            ],
+            "avg_precision_vs_historico_vitima_trecho_janela_36m": [
+              -0.0005354677157967607,
+              9.590434880505863e-05
+            ],
+            "capture_at_1_vs_historico_vitima_trecho_janela_36m": [
+              -0.018395377732715348,
+              0.012362921580798679
+            ],
+            "capture_at_5_vs_historico_vitima_trecho_janela_36m": [
+              -0.03081912650117517,
+              0.008084443309340198
+            ],
+            "capture_at_10_vs_historico_vitima_trecho_janela_36m": [
+              -0.030241307477220668,
+              0.008379518138317166
+            ]
+          },
+          "historico_grave_trecho_janela_36m": {
+            "avg_precision": [
+              0.0011990457981272016,
+              0.0017033455595268292
+            ],
+            "capture_at_1": [
+              0.11056176320595956,
+              0.13840802270840374
+            ],
+            "capture_at_5": [
+              0.26872866300384457,
+              0.3163429534904091
+            ],
+            "capture_at_10": [
+              0.3613172290461185,
+              0.4147415855147351
+            ],
+            "avg_precision_vs_historico_vitima_trecho_janela_36m": [
+              -0.0008321083386488933,
+              -0.00016825630657198542
+            ],
+            "capture_at_1_vs_historico_vitima_trecho_janela_36m": [
+              -0.03143486610340442,
+              -0.004972560761106629
+            ],
+            "capture_at_5_vs_historico_vitima_trecho_janela_36m": [
+              -0.07087806614760356,
+              -0.036605311537080076
+            ],
+            "capture_at_10_vs_historico_vitima_trecho_janela_36m": [
+              -0.10711520105510756,
+              -0.059956222701583496
+            ]
+          },
+          "historico_vitima_trecho_janela_36m": {
+            "avg_precision": [
+              0.0015311650301740442,
+              0.0023315088654068156
+            ],
+            "capture_at_1": [
+              0.1253820720468284,
+              0.15974591604631927
+            ],
+            "capture_at_5": [
+              0.3217525103998037,
+              0.3732649515593441
+            ],
+            "capture_at_10": [
+              0.44685499202243384,
+              0.498448794804426
+            ]
+          }
+        }
+      }
+    }
+  }
+]

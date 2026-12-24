@@ -128,14 +128,37 @@ O que os números dizem:
 Nenhuma linha de 2024 em diante entra no treino dos modelos avaliados, e nenhuma feature enxerga o futuro do mês que descreve. Mas "ano que o modelo nunca viu" seria dizer mais do que isso:
 
 - **2024** decide quando o treino para, o pseudo-contador dos baselines, o recalibrador e a busca de hiperparâmetros.
-- **2025 e 2026** não decidem nada disso, mas já foram olhados para escolher features: o perfil por tipo de acidente ficou fora e a taxa de todo o período entrou depois de ver as métricas desses anos. São anos de teste usados mais de uma vez, não dados intocados.
+- **2025 e 2026 (até outubro)** não decidem nada disso, mas já foram olhados para escolher features: o perfil por tipo de acidente ficou fora e a taxa de todo o período entrou depois de ver as métricas desses anos. São anos de teste usados mais de uma vez, não dados intocados.
 
 O teste limpo é o **prospectivo**: publicar a previsão antes de o mês acontecer e conferir depois, sem poder mudar nada. O pipeline faz isso em duas peças ([prospective.py](src/risco_rodovias/prospective.py)):
 
 1. `risco score` grava a previsão do mês seguinte em `gold.risk_scores` e a arquiva em `gold.forecasts`, com a versão do modelo, a data de publicação e até que dia iam os dados. Mês que já está nos dados é recusado.
 2. `risco verify` junta a previsão arquivada com os acidentes que a PRF registrou naquele mês e mede as mesmas métricas, contra os mesmos baselines, na grade inteira do mês. Sem o dado do mês, o comando para e diz o que falta.
 
-Hoje os dados vão até 31 de outubro de 2026 e há duas previsões arquivadas para novembro: a do modelo anterior a esta revisão e a do atual. Quando a PRF publicar novembro, `uv run risco ingest --years 2026 && uv run risco bronze && uv run risco silver && uv run risco verify --month 2026-11` confere as duas. O comando está testado com dados sintéticos; **ainda não há resultado prospectivo real**.
+### Novembro de 2026, conferido
+
+Havia duas previsões arquivadas para novembro, as duas feitas só com dados até 31 de outubro: a do modelo anterior a esta revisão e a do atual. Em 24 de dezembro a PRF já tinha republicado o arquivo de 2026 com novembro completo (6.118 boletins), e `risco verify --month 2026-11` conferiu as duas contra o que aconteceu, na grade inteira do mês (6,3 milhões de células, 5.048 com acidente com vítima, 1.610 com acidente grave). Nada foi retreinado nem ajustado depois de ver o mês.
+
+| Novembro de 2026 | Precisão média | Top 1% | Top 5% | Top 10% | Calibração | Top 10%, IC 95% |
+|---|---|---|---|---|---|---|
+| **Com vítima:** melhor baseline (histórico do trecho, 12 meses) | 0,0082 | 19,2% | 43,3% | 55,7% | 1,04 | 54,1% a 57,0% |
+| Com vítima: modelo anterior | 0,0111 | 21,2% | 47,1% | 59,9% | 1,05 | 58,4% a 61,3% |
+| Com vítima: modelo atual | 0,0111 | 21,5% | 46,8% | 60,1% | 1,03 | 58,5% a 61,6% |
+| **Grave ou fatal:** melhor baseline (histórico com vítima na janela, convertido) | 0,0016 | 14,2% | 34,6% | 47,1% | 1,06 | 44,7% a 49,8% |
+| Grave ou fatal: modelo anterior | 0,0023 | 15,7% | 38,6% | 51,1% | 1,09 | 48,5% a 54,0% |
+| Grave ou fatal: modelo atual | 0,0022 | 15,6% | 38,0% | 51,7% | 1,09 | 48,8% a 54,6% |
+
+O que esse mês diz, e o que não diz:
+
+- **O resultado de 2025 se repetiu fora da amostra.** O modelo atual pôs 60,1% dos acidentes com vítima no top 10%, contra 59,4% em 2025, e 51,7% dos graves, contra 51,4%. A vantagem sobre o melhor baseline foi de 3,5 a 5,4 pontos no alvo com vítima e de 2,7 a 6,6 no de gravidade (intervalos da diferença pareada; nenhum inclui zero).
+- **O modelo atual não é melhor que o anterior em ranqueamento.** 60,1% contra 59,9% e 51,7% contra 51,1%, com intervalos que se sobrepõem quase por inteiro; na precisão média do alvo grave o anterior foi melhor (0,0023 contra 0,0022). O que a revisão mudou foi a calibração do alvo com vítima: de 5% para 3% de excesso.
+- **A gravidade saiu pior calibrada do que em 2025**: os dois modelos previram 9% a mais de acidentes graves do que houve, contra 3% no ano de teste. Com 1.610 eventos em um mês, parte disso é ruído; não foi corrigido.
+- **É um mês só.** Os intervalos têm 3 pontos de largura no alvo com vítima e 6 no de gravidade, cerca de duas a três vezes os de um ano inteiro.
+- **"Prospectivo" aqui é em relação aos dados, não ao calendário.** As duas previsões foram geradas em 24 de dezembro, depois de novembro ter acontecido, mas sem nenhum boletim de novembro: o arquivo que estava na máquina ia até 31 de outubro. O teste completo, com a previsão publicada antes do mês, começa no próximo ciclo.
+- **Os baselines levaram uma pequena vantagem.** Eles usam o retrato de novembro recalculado com o arquivo novo, que trouxe 41 boletins tardios de outubro e 18 de meses anteriores; as previsões dos modelos são as arquivadas.
+- 87 acidentes com vítima de novembro aconteceram em trechos sem histórico, que nenhuma previsão cobria, e ficam fora das métricas.
+
+A página completa, com todos os baselines, está em [docs/resultados/prospectivo_2026-11.md](docs/resultados/prospectivo_2026-11.md). Para repetir a cada mês: `uv run risco ingest --years AAAA && uv run risco bronze && uv run risco silver && uv run risco gold && uv run risco verify && uv run risco report`.
 
 ## Como funciona
 
@@ -171,7 +194,7 @@ flowchart LR
 | `verify` | Confere a previsão arquivada com o que aconteceu (fora do `run`) | [prospective.py](src/risco_rodovias/prospective.py) |
 | `tune`, `report` | Busca de hiperparâmetros e resumo versionável dos resultados (fora do `run`) | [training.py](src/risco_rodovias/training.py), [summary.py](src/risco_rodovias/summary.py) |
 
-Tudo roda em Spark local com tabelas Delta. O volume bruto é pequeno (694 mil acidentes), mas a grade de previsão não é: 52 mil trechos × dias × 4 janelas dão 563 milhões de células entre 2018 e 2026.
+Tudo roda em Spark local com tabelas Delta. O volume bruto é pequeno (cerca de 700 mil acidentes), mas a grade de previsão não é: 52 mil trechos × dias × 4 janelas dão 563 milhões de células entre 2018 e 2026.
 
 ## Decisões de projeto
 
@@ -195,7 +218,7 @@ Tudo roda em Spark local com tabelas Delta. O volume bruto é pequeno (694 mil a
 
 **O modelo que pontua não é o que foi avaliado.** As métricas são de um modelo treinado até 2023. Para prever o mês seguinte, o mesmo algoritmo é treinado de novo com todos os anos e o número de árvores escolhido na validação. O recalibrador é o do modelo de avaliação. Quem avalia esse modelo final é a conferência prospectiva.
 
-**Carga incremental pelo que mudou.** A PRF republica o arquivo do ano corrente todo mês. O bronze recarrega só os anos cujo hash mudou. O gold compara uma impressão digital dos acidentes de cada mês com a da carga anterior e regrava só as partições a partir do primeiro mês diferente, porque o retrato do mês M só depende do que veio antes de M. O silver continua inteiro: a deduplicação é global e são 700 mil linhas. Um teste roda o incremental e a recarga total sobre os mesmos dados e exige o mesmo resultado.
+**Carga incremental pelo que mudou.** A PRF republica o arquivo do ano corrente todo mês. O bronze recarrega só os anos cujo hash mudou. O gold compara uma impressão digital dos acidentes de cada mês com a da carga anterior e regrava só as partições a partir do primeiro mês diferente, porque o retrato do mês M só depende do que veio antes de M. O silver continua inteiro: a deduplicação é global e são 700 mil linhas. Um teste roda o incremental e a recarga total sobre os mesmos dados e exige o mesmo resultado. Na primeira republicação real, o arquivo de 2026 com novembro, o bronze recarregou só 2026 e o gold regravou 22 partições de 2026: 23 arquivos novos, contra 7.751 que já existiam, e nenhum de ano anterior.
 
 **Lote ruim não substitui o bom.** As regras de qualidade (quarentena acima de 1% em um ano, mais de 2% sem coordenada, ano fechado com menos de 30 mil acidentes, id duplicado, data no futuro) são avaliadas antes da gravação do silver. Hoje o pior ano tem 0,31% em quarentena.
 
@@ -250,7 +273,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
 
-São 99 testes. Além das funções de cada camada, eles cobrem a sessão Spark (a mesma do pipeline, com ANSI e Delta), a ida e volta nas tabelas, o registro no MLflow, a conferência prospectiva e um pipeline inteiro sobre dez anos de acidentes sintéticos, incluindo a carga incremental e um lote reprovado pelas regras de qualidade. O CI roda as quatro verificações.
+São 100 testes. Além das funções de cada camada, eles cobrem a sessão Spark (a mesma do pipeline, com ANSI e Delta), a ida e volta nas tabelas, o registro no MLflow, a conferência prospectiva e um pipeline inteiro sobre dez anos de acidentes sintéticos, incluindo a carga incremental e um lote reprovado pelas regras de qualidade. O CI roda as quatro verificações.
 
 ## Do local para o Databricks
 
@@ -274,7 +297,8 @@ Nada dessa coluna da direita foi implementado nem testado. É o desenho de para 
 - **Sem exposição.** Não há dado aberto de volume de tráfego por trecho e horário. O modelo prevê onde e quando há mais acidentes, não onde é mais perigoso por veículo que passa. Um trecho movimentado e bem projetado pode aparecer acima de um trecho perigoso e vazio.
 - **Risco baixo não é trecho seguro.** O modelo só conhece acidentes que a PRF registrou.
 - **O "onde" domina o "quando".** A maior parte do poder de previsão vem do histórico do trecho, e o histórico simples já entrega a maior parte dele.
-- **Sem validação prospectiva real ainda.** O comando existe e a previsão de novembro de 2026 está arquivada; o resultado depende de a PRF publicar o mês.
+- **Uma conferência prospectiva só.** Novembro de 2026 confirmou o resultado de 2025, mas é um mês, e a previsão foi gerada depois dele (sem os dados dele).
+- **Modelo e mapa ainda são os de outubro.** As tabelas bronze, silver e gold já têm novembro, carregado de forma incremental para a conferência. O modelo não foi retreinado e a previsão de dezembro não foi gerada, de propósito: retreinar logo depois de ver o mês conferido misturaria as duas coisas.
 - **Sem clima.** A chuva é provavelmente o fator dinâmico mais importante e não está no modelo, porque exige uma fonte que exista para todas as células (ver próximos passos).
 - **Janelas de 6 horas e meses fechados.** A previsão não reage a nada que aconteça dentro do mês.
 - **Traçado aproximado no mapa**, derivado dos próprios acidentes.
@@ -282,7 +306,7 @@ Nada dessa coluna da direita foi implementado nem testado. É o desenho de para 
 
 ## Próximos passos
 
-1. **Conferir novembro de 2026** com `risco verify`, quando a PRF publicar o mês.
+1. **Publicar a previsão antes do mês e conferir todo mês**, para a validação prospectiva valer também no calendário e acumular mais de um mês.
 2. **Malha do DNIT (SNV)**, para o mapa ter o traçado real, para o universo de trechos deixar de depender de já ter havido acidente e para ter atributos físicos da via.
 3. **Clima do INMET** por estação mais próxima e hora, como feature para todas as células. Para previsão, exige também previsão do tempo.
 4. **Versão Databricks**, conforme a tabela acima, empacotada como Asset Bundle.
