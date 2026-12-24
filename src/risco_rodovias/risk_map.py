@@ -16,6 +16,7 @@ import datetime as dt
 import json
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -45,7 +46,7 @@ def _months_before(month: dt.date, n: int) -> dt.date:
     return dt.date(index // 12, index % 12 + 1, 1)
 
 
-def _number(value: object, digits: int = 2) -> float | None:
+def _number(value: Any, digits: int = 2) -> float | None:
     if value is None or pd.isna(value):
         return None
     return round(float(value), digits)

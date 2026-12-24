@@ -38,6 +38,7 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 from risco_rodovias.gold import label_accidents
+from risco_rodovias.spark import one_row
 
 # Lacuna, em km, a partir da qual o corredor é considerado interrompido.
 MAX_GAP_KM = 20
@@ -171,12 +172,13 @@ def trace_parts(km: np.ndarray, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
         reach = _STRETCH * (km[b] - km[a]) + slack
         return bool(_haversine_km(lat[a], lon[a], lat[b], lon[b]) <= reach)
 
-    current, anchor = 0, None
-    for position, i in enumerate(idx):
+    current = 0
+    anchor: int | None = None
+    for position, i in enumerate(idx.tolist()):
         if anchor is None or follows(anchor, i):
             parts[i], anchor = current, i
             continue
-        following = idx[position + 1] if position + 1 < len(idx) else None
+        following = int(idx[position + 1]) if position + 1 < len(idx) else None
         if following is not None and follows(anchor, following):
             continue  # só este ponto destoa: fora do traçado
         if not follows(anchor, i, _BREAK_SLACK_KM):
@@ -463,7 +465,7 @@ def block_median_rate(corridor_km: DataFrame) -> float:
     blocks = corridor_km.groupBy(
         "uf", "br", F.floor(F.col("km_segment") / BLOCK_KM).alias("block")
     ).agg((F.sum("severe_36m") / F.count("*")).alias("rate"))
-    return float(blocks.agg(F.expr("percentile(rate, 0.5)")).first()[0] or 0.0)
+    return float(one_row(blocks.agg(F.expr("percentile(rate, 0.5)")))[0] or 0.0)
 
 
 def build_corridors(corridor_km: DataFrame) -> DataFrame:
