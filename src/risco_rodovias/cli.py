@@ -33,58 +33,124 @@ def cmd_ingest(args: argparse.Namespace, settings: Settings) -> None:
 
 
 def cmd_bronze(args: argparse.Namespace, settings: Settings) -> None:
+    from risco_rodovias import incremental
     from risco_rodovias.bronze import build_bronze
-    from risco_rodovias.spark import get_spark, read_table, write_table
+    from risco_rodovias.spark import get_spark, read_table, table_exists, write_table
 
     spark = get_spark()
-    ingested_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
-    bronze = build_bronze(spark, settings.landing_dir, ingested_at)
-    write_table(bronze, settings, "bronze", "accidents_raw", partition_by=["_source_year"])
+    hashes = incremental.landing_hashes(settings.landing_dir)
+    exists = table_exists(settings, "bronze", "accidents_raw")
+    previous = incremental.load_state(settings, "bronze") if exists and not args.full else None
+    years = incremental.changed_years(previous, hashes)
+    if years:
+        ingested_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+        partial = previous is not None
+        write_table(
+            build_bronze(spark, settings.landing_dir, ingested_at, years if partial else None),
+            settings,
+            "bronze",
+            "accidents_raw",
+            partition_by=["_source_year"],
+            replace_where=f"_source_year IN ({', '.join(map(str, years))})" if partial else None,
+        )
+        incremental.save_state(settings, "bronze", hashes)
+        loaded = ", ".join(map(str, years)) if partial else "todos os anos"
+        print(f"bronze: carregado {loaded}")
+    else:
+        print("bronze: nenhum arquivo novo ou alterado na landing")
     counts = read_table(spark, settings, "bronze", "accidents_raw").groupBy("_source_year").count()
     for row in counts.orderBy("_source_year").collect():
         print(f"bronze {row['_source_year']}: {row['count']:,} linhas")
 
 
 def cmd_silver(args: argparse.Namespace, settings: Settings) -> None:
+    from risco_rodovias import quality
     from risco_rodovias.silver import build_silver
     from risco_rodovias.spark import get_spark, read_table, write_table
 
     spark = get_spark()
     accidents, quarantine = build_silver(read_table(spark, settings, "bronze", "accidents_raw"))
+    accidents, quarantine = accidents.cache(), quarantine.cache()
+    # As regras rodam antes de gravar: lote reprovado não substitui o anterior.
+    checks = quality.silver_checks(accidents, quarantine)
+    n_ok, n_bad = accidents.count(), quarantine.count()
+    print(f"silver: {n_ok:,} acidentes válidos, {n_bad:,} em quarentena")
+    worst = max((c for c in checks if c.rule == "quarentena"), key=lambda c: c.value)
+    print(
+        f"silver: {len(checks)} regras de qualidade; pior quarentena {worst.value:.2%} "
+        f"em {worst.scope} (limite {worst.limit:.0%})"
+    )
+    quality.enforce(checks)
     write_table(accidents, settings, "silver", "accidents")
     write_table(quarantine, settings, "silver", "accidents_quarantine")
-    n_ok = read_table(spark, settings, "silver", "accidents").count()
-    n_bad = read_table(spark, settings, "silver", "accidents_quarantine").count()
-    print(f"silver: {n_ok:,} acidentes válidos, {n_bad:,} em quarentena")
 
 
 def cmd_gold(args: argparse.Namespace, settings: Settings) -> None:
     from pyspark.sql import functions as F
 
-    from risco_rodovias import gold
-    from risco_rodovias.spark import get_spark, read_table, write_table
+    from risco_rodovias import gold, incremental
+    from risco_rodovias.spark import (
+        compact_table,
+        get_spark,
+        one_row,
+        read_table,
+        table_exists,
+        write_table,
+    )
 
     spark = get_spark()
     accidents = read_table(spark, settings, "silver", "accidents")
+    features = gold.build_segment_month_features(accidents)
 
-    write_table(gold.build_segments(accidents), settings, "gold", "segments")
-    write_table(
-        gold.build_segment_month_features(accidents),
-        settings,
-        "gold",
-        "segment_month_features",
-        partition_by=["ref_month"],
+    # Incremental: o retrato do mês M só depende de acidentes anteriores a M,
+    # então nada antes do primeiro mês que mudou precisa ser regravado.
+    months = incremental.month_fingerprints(accidents)
+    state = {
+        "months": months,
+        "feature_columns": features.columns,
+        "cell_features": list(gold.FEATURES),
+    }
+    tables = ("segment_month_features", "cells")
+    previous = incremental.load_state(settings, "gold") or {}
+    # Só dá para ser incremental se as tabelas existem e têm as colunas de hoje.
+    comparable = (
+        not args.full
+        and all(table_exists(settings, "gold", name) for name in tables)
+        and previous.get("feature_columns") == features.columns
+        and previous.get("cell_features") == list(gold.FEATURES)
     )
+    since = incremental.first_changed_month(previous["months"], months) if comparable else None
+    if comparable and since is None:
+        print("gold: os acidentes não mudaram desde a última carga; nada a regravar")
+    else:
+        write_table(gold.build_segments(accidents), settings, "gold", "segments")
+        write_table(
+            features.where(F.col("ref_month") > F.lit(since)) if since else features,
+            settings,
+            "gold",
+            "segment_month_features",
+            partition_by=["ref_month"],
+            replace_where=f"ref_month > '{since}'" if since else None,
+        )
+        features = read_table(spark, settings, "gold", "segment_month_features")
+        first, last = one_row(features.agg(F.min("ref_month"), F.last_day(F.max("ref_month"))))
+        write_table(gold.build_calendar(spark, first, last), settings, "gold", "calendar")
+        calendar = read_table(spark, settings, "gold", "calendar")
+        write_table(
+            gold.build_cells(accidents, features, calendar, since=since),
+            settings,
+            "gold",
+            "cells",
+            partition_by=["ref_month"],
+            replace_where=f"ref_month >= '{since}'" if since else None,
+        )
+        if since:
+            removed = sum(compact_table(spark, settings, "gold", name) for name in tables)
+            print(f"gold: incremental a partir de {since:%Y-%m}; {removed} arquivos compactados")
+        incremental.save_state(settings, "gold", state)
+
     segments = read_table(spark, settings, "gold", "segments")
     features = read_table(spark, settings, "gold", "segment_month_features")
-
-    first, last = features.agg(F.min("ref_month"), F.last_day(F.max("ref_month"))).first()
-    write_table(gold.build_calendar(spark, first, last), settings, "gold", "calendar")
-    calendar = read_table(spark, settings, "gold", "calendar")
-
-    cells = gold.build_cells(accidents, features, segments, calendar)
-    write_table(cells, settings, "gold", "cells", partition_by=["split"])
-
     print(f"gold: {segments.count():,} trechos, {features.count():,} retratos trecho-mês")
     summary = (
         read_table(spark, settings, "gold", "cells")
@@ -108,21 +174,28 @@ def cmd_gold(args: argparse.Namespace, settings: Settings) -> None:
 
 def _print_metrics(report: dict, target: str, split: str) -> None:
     period = report["splits"][split]
+    section = report["targets"][target]
+    intervals = section.get("intervals_test", {}) if split == "test" else {}
     print(f"\n{split}: {period['from']} a {period['to']}")
-    print(f"{'':<36}{'AP':>9}{'skill':>8}{'top1%':>8}{'top5%':>8}{'top10%':>8}{'calib':>8}")
-    for name, by_split in report["targets"][target]["metrics"].items():
+    header = f"{'':<36}{'AP':>9}{'skill':>8}{'top1%':>8}{'top5%':>8}{'top10%':>8}{'calib':>8}"
+    print(header + ("   top10% IC 95%" if intervals else ""))
+    for name, by_split in section["metrics"].items():
         m = by_split[split]
-        print(
+        line = (
             f"{name:<36}{m['avg_precision']:>9.5f}{m['skill']:>8.3f}{m['capture_at_1']:>8.1%}"
             f"{m['capture_at_5']:>8.1%}{m['capture_at_10']:>8.1%}{m['calibration']:>8.2f}"
         )
+        if name in intervals:
+            low, high = intervals[name]["capture_at_10"]
+            line += f"   {low:.1%} a {high:.1%}"
+        print(line)
 
 
 def cmd_train(args: argparse.Namespace, settings: Settings) -> None:
     from risco_rodovias.spark import get_spark
     from risco_rodovias.training import EVAL_SPLITS, log_to_mlflow, run_training
 
-    report = run_training(get_spark(), settings)
+    report = run_training(get_spark(), settings, diagnostics=not args.fast)
     for target, section in report["targets"].items():
         print(f"\n=== alvo: {section['description']} ===")
         for split in EVAL_SPLITS:
@@ -134,6 +207,37 @@ def cmd_train(args: argparse.Namespace, settings: Settings) -> None:
         print(f"\nMLflow run: {log_to_mlflow(report, settings)}")
 
 
+def cmd_tune(args: argparse.Namespace, settings: Settings) -> None:
+    from risco_rodovias.spark import get_spark
+    from risco_rodovias.training import run_tuning
+
+    result = run_tuning(get_spark(), settings, trials=args.trials)
+    for target, trials in result["targets"].items():
+        print(f"\n=== busca de hiperparâmetros: {target} ({len(trials)} configurações) ===")
+        print(f"{'log loss':>11}{'AP':>10}{'top10%':>8}{'árvores':>9}  parâmetros")
+        for trial in trials:
+            mark = "  (atual)" if trial["params"] == result["current"] else ""
+            print(
+                f"{trial['valid_log_loss']:>11.6f}{trial['valid_avg_precision']:>10.5f}"
+                f"{trial['valid_capture_at_10']:>8.1%}{trial['best_iteration']:>9}  "
+                f"{trial['params']}{mark}"
+            )
+
+
+def cmd_report(args: argparse.Namespace, settings: Settings) -> None:
+    import json
+    from pathlib import Path
+
+    from risco_rodovias import summary
+
+    models = settings.data_root / "models"
+    report = json.loads((models / "report.json").read_text("utf-8"))
+    tuning_path = models / "tuning.json"
+    tuning = json.loads(tuning_path.read_text("utf-8")) if tuning_path.exists() else None
+    for path in summary.write_summary(report, Path(args.out), tuning):
+        print(f"report: {path}")
+
+
 def cmd_score(args: argparse.Namespace, settings: Settings) -> None:
     from risco_rodovias.spark import get_spark, read_table
     from risco_rodovias.training import run_scoring
@@ -141,19 +245,52 @@ def cmd_score(args: argparse.Namespace, settings: Settings) -> None:
     spark = get_spark()
     ref_month = run_scoring(spark, settings)
     n = read_table(spark, settings, "gold", "risk_scores").count()
-    print(f"score: {n:,} células pontuadas para {ref_month:%Y-%m}")
+    print(f"score: {n:,} células pontuadas para {ref_month:%Y-%m}; previsão arquivada")
+
+
+def cmd_verify(args: argparse.Namespace, settings: Settings) -> None:
+    from risco_rodovias import prospective
+    from risco_rodovias.spark import get_spark
+
+    month = datetime.strptime(args.month, "%Y-%m").date() if args.month else None
+    try:
+        results = prospective.verify(get_spark(), settings, month, args.allow_partial)
+    except prospective.ForecastNotVerifiable as reason:
+        raise SystemExit(f"verify: {reason}") from None
+    for result in results:
+        print(
+            f"\n=== previsão de {result['month']}, modelo {result['model_version']} ===\n"
+            f"publicada em {result['published_at']} com dados até "
+            f"{result['forecast_data_through']}; conferida com dados até "
+            f"{result['verified_with_data_through']}\n"
+            f"{result['cells']:,} células; {result['victim_accidents_outside_universe']:,} "
+            "acidentes com vítima em trechos sem histórico (fora do alcance)"
+        )
+        for target, section in result["targets"].items():
+            print(f"\nalvo {target}: {section['positives']:,} células com acidente")
+            print(
+                f"{'':<36}{'AP':>9}{'top1%':>8}{'top5%':>8}{'top10%':>8}{'calib':>8}"
+                "   top10% IC 95%"
+            )
+            for name, m in section["metrics"].items():
+                low, high = section["intervals"][name]["capture_at_10"]
+                print(
+                    f"{name:<36}{m['avg_precision']:>9.5f}{m['capture_at_1']:>8.1%}"
+                    f"{m['capture_at_5']:>8.1%}{m['capture_at_10']:>8.1%}{m['calibration']:>8.2f}"
+                    f"   {low:.1%} a {high:.1%}"
+                )
 
 
 def cmd_corridors(args: argparse.Namespace, settings: Settings) -> None:
     from pyspark.sql import functions as F
 
     from risco_rodovias import corridors
-    from risco_rodovias.spark import get_spark, read_table, write_table
+    from risco_rodovias.spark import get_spark, one_row, read_table, write_table
 
     spark = get_spark()
     accidents = read_table(spark, settings, "silver", "accidents")
     scores = read_table(spark, settings, "gold", "risk_scores")
-    ref_month = scores.agg(F.min("date")).first()[0]
+    ref_month = one_row(scores.agg(F.min("date")))[0]
 
     history = corridors.build_km_history(accidents, ref_month)
     per_km = corridors.build_corridor_km(history, corridors.expected_by_segment(scores))
@@ -202,7 +339,9 @@ PIPELINE = ("ingest", "bronze", "silver", "gold", "train", "score", "corridors",
 def cmd_run(args: argparse.Namespace, settings: Settings) -> None:
     """Roda o pipeline inteiro, na ordem, mostrando o tempo de cada etapa."""
     steps = [step for step in PIPELINE if not (step == "ingest" and args.skip_ingest)]
-    step_args = argparse.Namespace(years=None, no_mlflow=args.no_mlflow, out=None)
+    step_args = argparse.Namespace(
+        years=None, no_mlflow=args.no_mlflow, out=None, full=args.full, fast=args.fast
+    )
     started = time.perf_counter()
     for number, step in enumerate(steps, start=1):
         print(f"\n[{number}/{len(steps)}] {step}", flush=True)
@@ -222,31 +361,65 @@ COMMANDS = {
     "train": cmd_train,
     "score": cmd_score,
     "corridors": cmd_corridors,
+    "tune": cmd_tune,
+    "report": cmd_report,
+    "verify": cmd_verify,
 }
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="risco", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    def full_flag(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--full",
+            action="store_true",
+            help="recarrega tudo, em vez de só o que mudou desde a última carga",
+        )
+
+    def train_flags(command: argparse.ArgumentParser) -> None:
+        command.add_argument("--no-mlflow", action="store_true", help="não registra no MLflow")
+        command.add_argument(
+            "--fast",
+            action="store_true",
+            help="pula ablações, modelo linear e intervalos de confiança",
+        )
+
     run = sub.add_parser("run", help="roda o pipeline inteiro, da ingestão ao mapa")
     run.add_argument(
         "--skip-ingest",
         action="store_true",
         help="usa os arquivos já baixados (não precisa de internet)",
     )
-    run.add_argument("--no-mlflow", action="store_true", help="não registra a rodada no MLflow")
+    full_flag(run)
+    train_flags(run)
     ingest = sub.add_parser("ingest", help="baixa os arquivos da PRF para a landing")
     ingest.add_argument("--years", help='ex.: "2017-2026" ou "2024,2025". Padrão: todos.')
-    sub.add_parser("bronze", help="landing -> bronze.accidents_raw")
-    sub.add_parser("silver", help="bronze -> silver.accidents e silver.accidents_quarantine")
-    sub.add_parser("gold", help="silver -> trechos, retratos mensais, calendário e células")
-    train = sub.add_parser("train", help="treina, compara com os baselines e grava o modelo")
-    train.add_argument("--no-mlflow", action="store_true", help="não registra a rodada no MLflow")
-    sub.add_parser("score", help="pontua o mês seguinte ao fim dos dados -> gold.risk_scores")
+    full_flag(sub.add_parser("bronze", help="landing -> bronze.accidents_raw (só anos alterados)"))
+    sub.add_parser(
+        "silver", help="bronze -> silver.accidents e quarentena, com regras de qualidade"
+    )
+    full_flag(
+        sub.add_parser("gold", help="silver -> trechos, retratos mensais, calendário e células")
+    )
+    train_flags(sub.add_parser("train", help="treina, compara com os baselines e grava o modelo"))
+    tune = sub.add_parser("tune", help="busca de hiperparâmetros, julgada na validação")
+    tune.add_argument("--trials", type=int, default=8, help="configurações a testar. Padrão: 8.")
+    sub.add_parser("score", help="pontua o mês seguinte ao fim dos dados e arquiva a previsão")
     sub.add_parser("corridors", help="acidentes e previsão -> tabelas por corredor (rodovia)")
     map_cmd = sub.add_parser("map", help="tabelas de corredor -> mapa em HTML")
     map_cmd.add_argument(
         "--out", help="caminho do HTML. Padrão: reports/mapa_corredores_AAAA-MM.html"
+    )
+    report = sub.add_parser(
+        "report", help="resumo versionável do último treino (tabela e gráficos)"
+    )
+    report.add_argument("--out", default="docs/resultados", help="pasta de saída")
+    verify = sub.add_parser("verify", help="confere a previsão arquivada com o que aconteceu")
+    verify.add_argument("--month", help="AAAA-MM. Padrão: o mês arquivado mais antigo já coberto.")
+    verify.add_argument(
+        "--allow-partial", action="store_true", help="confere mesmo com o mês incompleto"
     )
 
     args = parser.parse_args(argv)
