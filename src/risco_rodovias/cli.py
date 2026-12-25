@@ -22,14 +22,31 @@ def _parse_years(text: str) -> list[int]:
 
 
 def cmd_ingest(args: argparse.Namespace, settings: Settings) -> None:
+    from risco_rodovias.discovery import current_sources
     from risco_rodovias.ingest import ingest_year, load_sources
 
-    sources = load_sources()
+    sources, warning = current_sources(load_sources())
+    if warning:
+        print(f"aviso: {warning}")
     years = _parse_years(args.years) if args.years else sorted(sources.files)
     for year in years:
         result = ingest_year(year, settings.landing_dir, sources)
         size_mb = result.manifest.zip_bytes / 1e6
         print(f"{year}: {result.status} ({size_mb:.1f} MB, {', '.join(result.manifest.csv_files)})")
+
+
+def cmd_collect(args: argparse.Namespace, settings: Settings) -> None:
+    from pathlib import Path
+
+    from risco_rodovias.collect import collect
+
+    collection = collect(settings.landing_dir, Path(args.state), Path(args.out))
+    for year, name in collection.changed.items():
+        print(f"collect {year}: arquivo novo ({name})")
+    if collection.unchanged:
+        print(f"collect: sem mudança em {', '.join(map(str, collection.unchanged))}")
+    for warning in collection.warnings:
+        print(f"aviso: {warning}")
 
 
 def cmd_bronze(args: argparse.Namespace, settings: Settings) -> None:
@@ -364,6 +381,7 @@ COMMANDS = {
     "run": cmd_run,
     "map": cmd_map,
     "ingest": cmd_ingest,
+    "collect": cmd_collect,
     "bronze": cmd_bronze,
     "silver": cmd_silver,
     "gold": cmd_gold,
@@ -405,6 +423,11 @@ def main(argv: list[str] | None = None) -> None:
     train_flags(run)
     ingest = sub.add_parser("ingest", help="baixa os arquivos da PRF para a landing")
     ingest.add_argument("--years", help='ex.: "2017-2026" ou "2024,2025". Padrão: todos.')
+    collect = sub.add_parser(
+        "collect", help="coleta agendada: baixa tudo e separa só o que mudou desde a última"
+    )
+    collect.add_argument("--state", required=True, help="manifesto.json da coleta anterior")
+    collect.add_argument("--out", required=True, help="pasta de saída (manifesto, zips, avisos)")
     full_flag(sub.add_parser("bronze", help="landing -> bronze.accidents_raw (só anos alterados)"))
     sub.add_parser(
         "silver", help="bronze -> silver.accidents e quarentena, com regras de qualidade"

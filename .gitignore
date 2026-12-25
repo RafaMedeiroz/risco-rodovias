@@ -1,5 +1,6 @@
 # Dados e tabelas locais (reproduzíveis pelo pipeline)
 data/
+coleta/
 spark-warehouse/
 metastore_db/
 derby.log
