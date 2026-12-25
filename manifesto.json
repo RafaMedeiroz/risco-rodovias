@@ -1,0 +1,102 @@
+{
+  "2017": {
+    "year": 2017,
+    "file_id": "1HPLWt5f_l4RIX3tKjI4tUXyZOev52W0N",
+    "sha256": "b5d40934c644e61fed2d70b332aca55b5f4bb293a90cf1771749cd2e2fc20fba",
+    "zip_bytes": 4248009,
+    "csv_files": [
+      "datatran2017.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:26+00:00"
+  },
+  "2018": {
+    "year": 2018,
+    "file_id": "1cM4IgGMIiR-u4gBIH5IEe3DcvBvUzedi",
+    "sha256": "a8eab316cc17c1af4d2295a5617c5cce37b57b4737a0d76ce902ed4e7c91084c",
+    "zip_bytes": 3294461,
+    "csv_files": [
+      "datatran2018.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:26+00:00"
+  },
+  "2019": {
+    "year": 2019,
+    "file_id": "1pN3fn2wY34GH6cY-gKfbxRJJBFE0lb_l",
+    "sha256": "3a7022edf4690334aae309cb1b01a7c98649bd9a0a05ce7d0bd3e7416183155d",
+    "zip_bytes": 3237669,
+    "csv_files": [
+      "datatran2019.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:27+00:00"
+  },
+  "2020": {
+    "year": 2020,
+    "file_id": "1esu6IiH5TVTxFoedv6DBGDd01Gvi8785",
+    "sha256": "92cb80217a17268c4f6fb8f91f36284ce90f28aac7053f0e857fafa5e838c9d8",
+    "zip_bytes": 3075980,
+    "csv_files": [
+      "datatran2020.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:27+00:00"
+  },
+  "2021": {
+    "year": 2021,
+    "file_id": "12xH8LX9aN2gObR766YN3cMcuycwyCJDz",
+    "sha256": "a246e0d1205860a475335f8996b532cbe2ca4c1c349bb5a1531bf47a779e3901",
+    "zip_bytes": 3217660,
+    "csv_files": [
+      "datatran2021.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:28+00:00"
+  },
+  "2022": {
+    "year": 2022,
+    "file_id": "1PRQjuV5gOn_nn6UNvaJyVURDIfbSAK4-",
+    "sha256": "5ace05699b82c720e47e28768323630310ef7fe300db57388da246fb448c8855",
+    "zip_bytes": 3227721,
+    "csv_files": [
+      "datatran2022.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:28+00:00"
+  },
+  "2023": {
+    "year": 2023,
+    "file_id": "1-WO3SfNrwwZ5_l7fRTiwBKRw7mi1-HUq",
+    "sha256": "b233c47d16b3980a6692472f9fe1bbab57698700fbb918d22628a5c0a382d985",
+    "zip_bytes": 3397281,
+    "csv_files": [
+      "datatran2023.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:29+00:00"
+  },
+  "2024": {
+    "year": 2024,
+    "file_id": "14lB0vqMFkaZj8HZ44b0njYgxs9nAN8KO",
+    "sha256": "905dac836867297b261e4edefff6cdb470809814e7e1796b3f2f57517099d165",
+    "zip_bytes": 3783609,
+    "csv_files": [
+      "datatran2024.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:30+00:00"
+  },
+  "2025": {
+    "year": 2025,
+    "file_id": "1-G3MdmHBt6CprDwcW99xxC4BZ2DU5ryR",
+    "sha256": "52c8a631ac9d428bf845e2fa996b8c61f66b219f7014a61d292f9d95d186bb0f",
+    "zip_bytes": 3727148,
+    "csv_files": [
+      "datatran2025.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:30+00:00"
+  },
+  "2026": {
+    "year": 2026,
+    "file_id": "1A3IirNm0AzRaSosA1IS94DOVmvKsn0Ol",
+    "sha256": "aa4d19fd63de662c25537cc4408c466456db19d69df93d56d7e20c694c8c11f4",
+    "zip_bytes": 3457618,
+    "csv_files": [
+      "datatran2026.csv"
+    ],
+    "downloaded_at": "2026-12-25T21:38:31+00:00"
+  }
+}
