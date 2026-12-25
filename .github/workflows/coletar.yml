@@ -1,0 +1,158 @@
+name: coletar dados da PRF
+
+# Toda segunda-feira, às 6h17 de Brasília:
+# 1. lê os links na página da PRF e baixa o arquivo de cada ano;
+# 2. compara o hash com o da última coleta (manifesto.json, no branch `dados`);
+# 3. se algo mudou, passa os dados pelas regras de qualidade do silver;
+# 4. guarda os zips novos no release `dados-prf` e registra a mudança no manifesto.
+# Sem arquivo novo, termina no passo 2. Se algo falhar, abre uma issue (ou comenta na aberta).
+#
+# Não treina, não prevê e não confere previsão: os modelos e as previsões arquivadas
+# ficam em data/, fora do repositório.
+#
+# Em pull request que mexe na coleta, roda os passos 1 a 3 contra a página real, como se
+# fosse a primeira vez, e não publica nada.
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/coletar.yml
+      - src/risco_rodovias/collect.py
+      - src/risco_rodovias/discovery.py
+      - src/risco_rodovias/ingest.py
+      - src/risco_rodovias/conf/prf_sources.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coletar-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      avisos: ${{ steps.coleta.outputs.avisos }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+
+      - name: traz o manifesto da última coleta
+        if: github.event_name != 'pull_request'
+        run: |
+          ramo="$(git ls-remote origin refs/heads/dados)"
+          if [ -n "$ramo" ]; then
+            git fetch --depth=1 origin refs/heads/dados
+            git show FETCH_HEAD:manifesto.json > manifesto-anterior.json
+          fi
+
+      - name: baixa os arquivos da PRF
+        id: coleta
+        run: |
+          uv run risco collect --state manifesto-anterior.json --out coleta
+          fim="fim-$(uuidgen)"
+          {
+            echo "novos=$(find coleta/arquivos -name '*.zip' | wc -l)"
+            echo "avisos<<$fim"
+            cat coleta/avisos.txt
+            echo "$fim"
+          } >> "$GITHUB_OUTPUT"
+
+      # Lote reprovado para aqui: nada é publicado e o manifesto não avança.
+      - name: regras de qualidade
+        if: steps.coleta.outputs.novos != '0'
+        run: |
+          uv run risco bronze
+          uv run risco silver
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coleta
+          path: coleta
+          retention-days: 7
+
+  publicar:
+    needs: coletar
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # release dados-prf e branch dados
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: coleta
+          path: coleta
+
+      # Os zips vão antes do manifesto: se o segundo passo falhar, a próxima coleta repete os dois.
+      - name: guarda os zips novos no release
+        run: |
+          if [ ! -d coleta/arquivos ]; then
+            echo "nenhum arquivo novo"
+            exit 0
+          fi
+          gh release view dados-prf > /dev/null 2>&1 || gh release create dados-prf \
+            --latest=false \
+            --title "Arquivos da PRF" \
+            --notes "Cada versão dos arquivos de acidentes que a PRF publicou desde o início da coleta agendada, com o começo do SHA-256 no nome. A versão atual de cada ano está no manifesto.json do branch dados."
+          gh release upload dados-prf coleta/arquivos/*.zip --clobber
+
+      - name: registra a coleta no branch dados
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          pasta="$(mktemp -d)/dados"
+          ramo="$(git ls-remote origin refs/heads/dados)"
+          if [ -n "$ramo" ]; then
+            git fetch --depth=1 origin refs/heads/dados
+            git worktree add --detach "$pasta" FETCH_HEAD
+          else
+            git worktree add --orphan -b dados "$pasta"
+          fi
+          cp coleta/manifesto.json "$pasta/manifesto.json"
+          git -C "$pasta" add manifesto.json
+          if git -C "$pasta" diff --cached --quiet; then
+            echo "manifesto sem mudança"
+          else
+            git -C "$pasta" commit -qm "Coleta da PRF em $(date -u +%F)"
+            git -C "$pasta" push origin HEAD:refs/heads/dados
+          fi
+
+  avisar:
+    needs: [coletar, publicar]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      (needs.coletar.result != 'success' || needs.publicar.result != 'success' || needs.coletar.outputs.avisos != '')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITULO: A coleta da PRF precisa de atenção
+      AVISOS: ${{ needs.coletar.outputs.avisos }}
+      RODADA: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          printf '%s\n\n%s\n\n%s\n' \
+            "Rodada: $RODADA" \
+            "${AVISOS:-A rodada parou antes do fim. O log diz em qual passo.}" \
+            "O que já estava guardado no release dados-prf não foi alterado." > corpo.md
+          aberta="$(gh issue list --state open --limit 200 --json number,title \
+            --jq 'map(select(.title == env.TITULO))[0].number // empty')"
+          if [ -n "$aberta" ]; then
+            gh issue comment "$aberta" --body-file corpo.md
+          else
+            gh issue create --title "$TITULO" --body-file corpo.md
+          fi

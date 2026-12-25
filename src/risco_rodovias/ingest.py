@@ -23,7 +23,7 @@ import yaml
 MANIFEST_NAME = "_manifest.json"
 MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024
 _ZIP_MAGIC = b"PK\x03\x04"
-_USER_AGENT = "risco-rodovias (dados abertos PRF)"
+USER_AGENT = "risco-rodovias (dados abertos PRF)"
 
 
 class IngestError(RuntimeError):
@@ -35,13 +35,15 @@ class Sources:
     dataset: str
     download_url: str
     files: dict[int, str]
+    page_url: str | None = None  # página oficial de onde saem os links
 
     def url_for(self, year: int) -> str:
         try:
             return self.download_url.format(file_id=self.files[year])
         except KeyError:
             raise IngestError(
-                f"Ano {year} não está em prf_sources.yml (disponíveis: {sorted(self.files)})."
+                f"Ano {year} não está na página da PRF nem em prf_sources.yml "
+                f"(disponíveis: {sorted(self.files)})."
             ) from None
 
 
@@ -69,6 +71,7 @@ def load_sources() -> Sources:
         dataset=raw["dataset"],
         download_url=raw["download_url"],
         files={int(year): str(file_id) for year, file_id in raw["files"].items()},
+        page_url=raw["page_url"],
     )
 
 
@@ -79,8 +82,13 @@ def read_manifest(year_dir: Path) -> Manifest | None:
     return Manifest(**json.loads(path.read_text("utf-8")))
 
 
-def ingest_year(year: int, landing_dir: Path, sources: Sources | None = None) -> IngestResult:
-    """Baixa o arquivo de um ano e o instala na landing, se for novo ou tiver mudado."""
+def ingest_year(
+    year: int, landing_dir: Path, sources: Sources | None = None, keep_zip: Path | None = None
+) -> IngestResult:
+    """Baixa o arquivo de um ano e o instala na landing, se for novo ou tiver mudado.
+
+    ``keep_zip`` guarda também o zip original nesse caminho, depois de aberto e conferido.
+    """
     sources = sources or load_sources()
     year_dir = landing_dir / f"year={year}"
     previous = read_manifest(year_dir)
@@ -90,6 +98,8 @@ def ingest_year(year: int, landing_dir: Path, sources: Sources | None = None) ->
         sha256, size = _download(sources.url_for(year), zip_path)
 
         if previous is not None and previous.sha256 == sha256:
+            if keep_zip is not None:
+                shutil.copyfile(zip_path, keep_zip)
             return IngestResult(year, "inalterado", previous)
 
         staged = Path(tmp) / "extracted"
@@ -112,12 +122,14 @@ def ingest_year(year: int, landing_dir: Path, sources: Sources | None = None) ->
             shutil.rmtree(year_dir)
         year_dir.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(staged), str(year_dir))
+        if keep_zip is not None:
+            shutil.copyfile(zip_path, keep_zip)
 
     return IngestResult(year, "atualizado" if previous else "novo", manifest)
 
 
 def _download(url: str, dest: Path) -> tuple[str, int]:
-    request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     digest = hashlib.sha256()
     size = 0
     with urllib.request.urlopen(request, timeout=120) as response, dest.open("wb") as out:

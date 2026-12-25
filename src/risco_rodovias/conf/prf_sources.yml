@@ -1,13 +1,14 @@
 # Acidentes da PRF (BAT), arquivo "Agrupados por ocorrência", um por ano.
 #
-# Origem dos links: https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf
-# A página publica os arquivos no Google Drive e troca os identificadores sem aviso;
-# se um download falhar, confira o link do ano na página e atualize o id aqui.
-# Conferido em: 2026-12-23. Atualização da fonte: mensal (ano corrente).
+# A página publica os arquivos no Google Drive e troca os identificadores sem aviso.
+# Por isso os links são lidos dela a cada ingestão (discovery.py). Os ids abaixo são
+# a reserva: só valem quando a página não abre ou muda de formato.
+# Conferido em: 2026-12-25. Atualização da fonte: mensal (ano corrente).
 #
 # O recorte começa em 2017 porque é quando o sistema BAT substitui o BR-Brasil
 # e os registros passam a ter latitude e longitude.
 dataset: datatran_ocorrencia
+page_url: "https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf"
 download_url: "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
 files:
   2017: 1HPLWt5f_l4RIX3tKjI4tUXyZOev52W0N

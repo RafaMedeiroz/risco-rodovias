@@ -183,7 +183,7 @@ flowchart LR
 
 | Etapa | O que faz | Código |
 |---|---|---|
-| `ingest` | Baixa o arquivo anual, detecta republicação pelo hash, recusa resposta que não seja zip | [ingest.py](src/risco_rodovias/ingest.py) |
+| `ingest` | Lê na página da PRF o link de cada ano, baixa o arquivo, detecta republicação pelo hash, recusa resposta que não seja zip | [discovery.py](src/risco_rodovias/discovery.py), [ingest.py](src/risco_rodovias/ingest.py) |
 | `bronze` | Alinha codificação, separador e nomes de coluna a um contrato; recarrega só os anos cujo arquivo mudou | [bronze.py](src/risco_rodovias/bronze.py) |
 | `silver` | Tipa, valida, remove duplicatas, cria a chave do trecho; o que falha vai para quarentena, e regras com limiar param a execução se o lote for ruim | [silver.py](src/risco_rodovias/silver.py), [quality.py](src/risco_rodovias/quality.py) |
 | `gold` | Dimensão de trechos, retrato mensal do histórico, calendário e tabela de modelagem; regrava só os meses a partir do primeiro que mudou | [gold.py](src/risco_rodovias/gold.py), [incremental.py](src/risco_rodovias/incremental.py) |
@@ -195,6 +195,23 @@ flowchart LR
 | `tune`, `report` | Busca de hiperparâmetros e resumo versionável dos resultados (fora do `run`) | [training.py](src/risco_rodovias/training.py), [summary.py](src/risco_rodovias/summary.py) |
 
 Tudo roda em Spark local com tabelas Delta. O volume bruto é pequeno (cerca de 700 mil acidentes), mas a grade de previsão não é: 52 mil trechos × dias × 4 janelas dão 563 milhões de células entre 2018 e 2026.
+
+### Coleta automática
+
+O workflow [coletar.yml](.github/workflows/coletar.yml) roda toda segunda-feira às 6h17 de Brasília, sem depender da máquina de ninguém. A PRF atualiza uma vez por mês, sem dia certo; a checagem semanal limita o atraso a uma semana.
+
+1. **Acha os links** na [página da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf), inclusive o de um ano novo.
+2. **Baixa todos os anos e compara o hash** com o da última coleta. Se nada mudou, para aqui.
+3. **Passa os dados pelas regras de qualidade** do silver. Lote reprovado não é guardado.
+4. **Guarda o zip novo** no release `dados-prf`, com o começo do hash no nome, e registra a versão atual de cada ano em `manifesto.json`, no branch `dados`. A PRF substitui o arquivo no lugar, então esse histórico não existe na fonte.
+
+Se algo falhar, o workflow abre uma issue, ou comenta na que já estiver aberta. Um ano que não baixa não impede os outros.
+
+**A página é lida com desconfiança.** Várias linhas da tabela têm um segundo link, sem texto, que aponta para o arquivo de outro ano; só conta o link visível. Se faltar um ano, se dois anos apontarem para o mesmo arquivo ou se a página não abrir, nenhum link dela é usado: valem os da última coleta ou os de [prf_sources.yml](src/risco_rodovias/conf/prf_sources.yml), com um aviso. O `risco ingest` local usa a mesma leitura.
+
+**A rotina para na qualidade dos dados, de propósito.** `verify` precisa da previsão arquivada e `score`, dos modelos treinados, e os dois ficam em `data/`, fora do repositório. Treinar de novo no executor criaria outro modelo a cada rodada, em vez de conferir o que foi publicado. Esses passos continuam manuais, com o comando de [Novembro de 2026, conferido](#novembro-de-2026-conferido).
+
+O GitHub desliga workflows agendados de repositórios públicos após 60 dias sem atividade no repositório; se isso acontecer, é preciso religar na aba Actions.
 
 ## Decisões de projeto
 
@@ -249,6 +266,7 @@ uv run risco score      # previsão do mês seguinte, arquivada
 uv run risco corridors  # indicadores por rodovia
 uv run risco map        # mapa em HTML
 
+uv run risco collect --state manifesto.json --out coleta  # o que a coleta agendada roda
 uv run risco verify     # previsão arquivada x o que aconteceu
 uv run risco tune       # busca de hiperparâmetros
 uv run risco report     # docs/resultados: tabelas e gráficos do último treino
@@ -273,7 +291,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
 
-São 100 testes. Além das funções de cada camada, eles cobrem a sessão Spark (a mesma do pipeline, com ANSI e Delta), a ida e volta nas tabelas, o registro no MLflow, a conferência prospectiva e um pipeline inteiro sobre dez anos de acidentes sintéticos, incluindo a carga incremental e um lote reprovado pelas regras de qualidade. O CI roda as quatro verificações.
+São 117 testes. Além das funções de cada camada, eles cobrem a leitura da página da PRF e a coleta agendada, a sessão Spark (a mesma do pipeline, com ANSI e Delta), a ida e volta nas tabelas, o registro no MLflow, a conferência prospectiva e um pipeline inteiro sobre dez anos de acidentes sintéticos, incluindo a carga incremental e um lote reprovado pelas regras de qualidade. O CI roda as quatro verificações.
 
 ## Do local para o Databricks
 
@@ -314,7 +332,7 @@ Nada dessa coluna da direita foi implementado nem testado. É o desenho de para 
 
 ## Dados
 
-Acidentes: [Dados Abertos da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf), arquivos "agrupados por ocorrência", 2017 em diante (quando os boletins passam a ter latitude e longitude). A fonte é atualizada mensalmente. Os identificadores dos arquivos ficam em [prf_sources.yml](src/risco_rodovias/conf/prf_sources.yml) e precisam ser conferidos quando a PRF troca os links.
+Acidentes: [Dados Abertos da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf), arquivos "agrupados por ocorrência", 2017 em diante (quando os boletins passam a ter latitude e longitude). A fonte é atualizada mensalmente. Os links são lidos da página a cada ingestão; os de [prf_sources.yml](src/risco_rodovias/conf/prf_sources.yml) são a reserva.
 
 Mapa base: [OpenFreeMap](https://openfreemap.org/), dados © OpenStreetMap.
 
